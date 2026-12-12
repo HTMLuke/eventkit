@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f6f8">
+    <title>Eventkit — Event operations</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <a class="brand" href="#" data-page="dashboard">
+          <span class="brand-mark">e</span>
+          <span>eventkit<span class="brand-period">.</span></span>
+        </a>
+        <div class="workspace-label">WORKSPACE</div>
+        <nav class="main-nav" aria-label="Main navigation">
+          <button class="nav-link active" data-page="dashboard"><span class="nav-icon">⌂</span>Overview</button>
+          <button class="nav-link" data-page="materials"><span class="nav-icon">▦</span>Materials<span class="nav-count" id="nav-material-count"></span></button>
+          <button class="nav-link" data-page="events"><span class="nav-icon">▣</span>Events &amp; packing</button>
+          <button class="nav-link" data-page="documents"><span class="nav-icon">▤</span>Quotes &amp; invoices</button>
+        </nav>
+        <div class="sidebar-bottom">
+          <div class="sidebar-note">
+            <div class="note-icon">✦</div>
+            <strong>Built for event days</strong>
+            <p>Your inventory, events and paperwork — all in one place.</p>
+          </div>
+          <div class="profile">
+            <div class="avatar">EK</div>
+            <div><strong>Eventkit demo</strong><span>Workspace admin</span></div>
+            <span class="more">···</span>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main-area">
+        <header class="topbar">
+          <div class="breadcrumb"><span>Workspace</span><span class="crumb-divider">/</span><strong id="breadcrumb-current">Overview</strong></div>
+          <div class="top-actions">
+            <span class="today-label" id="today-label"></span>
+            <div class="notification-anchor">
+              <button id="notification-button" class="icon-button" type="button" aria-label="Notifications" aria-expanded="false" aria-controls="notification-panel">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9M10 21h4"></path></svg>
+                <span id="notification-dot" class="notification-dot" hidden></span>
+              </button>
+              <section id="notification-panel" class="notification-panel" aria-label="Notifications" hidden>
+                <header class="notification-header"><strong>Notifications</strong><button type="button" class="text-button" onclick="markNotificationsRead()">Mark all read</button></header>
+                <div id="notification-list" aria-live="polite"></div>
+              </section>
+            </div>
+            <div class="top-avatar">EK</div>
+          </div>
+        </header>
+        <div class="page-content">
+          <section id="page-heading" class="page-heading"></section>
+          <div id="content"></div>
+        </div>
+      </main>
+    </div>
+    <div id="modal-root"></div>
+    <div id="toast" class="toast" role="status"></div>
+    <script src="/app.js" defer></script>
+  </body>
+</html>

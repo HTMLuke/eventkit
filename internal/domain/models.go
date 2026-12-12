@@ -1,0 +1,120 @@
+package domain
+
+import (
+	"errors"
+	"time"
+)
+
+var (
+	ErrNotFound      = errors.New("record not found")
+	ErrConflict      = errors.New("requested quantity exceeds availability")
+	ErrInvalidInput  = errors.New("invalid input")
+	ErrAlreadyExists = errors.New("record already exists")
+	ErrInUse         = errors.New("record is in use")
+)
+
+type Material struct {
+	ID             string    `json:"id"`
+	SKU            string    `json:"sku"`
+	Name           string    `json:"name"`
+	Category       string    `json:"category"`
+	TagID          string    `json:"tag_id,omitempty"`
+	Tag            string    `json:"tag"`
+	TotalQuantity  int       `json:"total_quantity"`
+	AvailableNow   int       `json:"available_now"`
+	DailyRateCents int64     `json:"daily_rate_cents"`
+	CreatedAt      time.Time `json:"created_at"`
+}
+
+type Event struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	CustomerName string    `json:"customer_name"`
+	Location     string    `json:"location"`
+	StartsOn     string    `json:"starts_on"`
+	EndsOn       string    `json:"ends_on"`
+	Status       string    `json:"status"`
+	CreatedAt    time.Time `json:"created_at"`
+}
+
+type PackingLine struct {
+	ID           string `json:"id"`
+	MaterialID   string `json:"material_id"`
+	MaterialName string `json:"material_name"`
+	SKU          string `json:"sku"`
+	Tag          string `json:"tag"`
+	Quantity     int    `json:"quantity"`
+	Available    int    `json:"available"`
+}
+
+type Tag struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type DocumentLineInput struct {
+	Description string `json:"description"`
+	Tag         string `json:"tag"`
+	Quantity    int    `json:"quantity"`
+	UnitCents   int64  `json:"unit_cents"`
+	TaxRateBPS  int    `json:"tax_rate_bps"`
+}
+
+type DocumentInput struct {
+	Kind          string              `json:"kind"`
+	EventID       string              `json:"event_id,omitempty"`
+	CustomerName  string              `json:"customer_name"`
+	CustomerEmail string              `json:"customer_email"`
+	Street        string              `json:"street"`
+	PostalCode    string              `json:"postal_code"`
+	City          string              `json:"city"`
+	CountryCode   string              `json:"country_code"`
+	Currency      string              `json:"currency"`
+	DueDate       string              `json:"due_date"`
+	Lines         []DocumentLineInput `json:"lines"`
+}
+
+type DocumentLine struct {
+	Description string `json:"description"`
+	Tag         string `json:"tag"`
+	Quantity    int    `json:"quantity"`
+	UnitCents   int64  `json:"unit_cents"`
+	TaxRateBPS  int    `json:"tax_rate_bps"`
+	NetCents    int64  `json:"net_cents"`
+	TaxCents    int64  `json:"tax_cents"`
+}
+
+type Document struct {
+	ID            string         `json:"id"`
+	EventID       string         `json:"event_id,omitempty"`
+	Number        string         `json:"number"`
+	Kind          string         `json:"kind"`
+	Status        string         `json:"status"`
+	CustomerName  string         `json:"customer_name"`
+	CustomerEmail string         `json:"customer_email"`
+	Street        string         `json:"street"`
+	PostalCode    string         `json:"postal_code"`
+	City          string         `json:"city"`
+	CountryCode   string         `json:"country_code"`
+	Currency      string         `json:"currency"`
+	IssueDate     string         `json:"issue_date"`
+	DueDate       string         `json:"due_date"`
+	NetCents      int64          `json:"net_cents"`
+	TaxCents      int64          `json:"tax_cents"`
+	GrossCents    int64          `json:"gross_cents"`
+	Lines         []DocumentLine `json:"lines,omitempty"`
+	CreatedAt     time.Time      `json:"created_at"`
+}
+
+type Dashboard struct {
+	MaterialCount  int     `json:"material_count"`
+	AvailableUnits int     `json:"available_units"`
+	UpcomingEvents int     `json:"upcoming_events"`
+	OpenQuotes     int     `json:"open_quotes"`
+	RecentEvents   []Event `json:"recent_events"`
+}
+
+func CalculateTaxCents(netCents int64, rateBPS int) int64 {
+	return (netCents/10000)*int64(rateBPS) + ((netCents%10000)*int64(rateBPS)+5000)/10000
+}

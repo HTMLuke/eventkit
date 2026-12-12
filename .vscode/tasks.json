@@ -1,0 +1,25 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Run Eventkit",
+      "type": "shell",
+      "command": "go run ./cmd/server",
+      "isBackground": true,
+      "problemMatcher": []
+    },
+    {
+      "label": "Clean up stale Eventkit debug server",
+      "type": "shell",
+      "command": "bash",
+      "args": ["${workspaceFolder}/scripts/stop-stale-debug-server.sh"],
+      "problemMatcher": []
+    },
+    {
+      "label": "Test",
+      "type": "shell",
+      "command": "go test ./...",
+      "problemMatcher": []
+    }
+  ]
+}

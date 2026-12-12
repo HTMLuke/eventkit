@@ -1,0 +1,14 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Run Eventkit API",
+      "type": "go",
+      "request": "launch",
+      "mode": "debug",
+      "program": "${workspaceFolder}/cmd/server",
+      "postDebugTask": "Clean up stale Eventkit debug server",
+      "envFile": "${workspaceFolder}/.env"
+    }
+  ]
+}
