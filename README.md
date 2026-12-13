@@ -18,12 +18,13 @@ Add a feature by introducing its domain types, repository interface and PostgreS
 
 Requirements: Go 1.27.5+ and Docker Compose.
 
-1. Copy `.env.example` to `.env`, set a username and a unique password with at least 16 characters, and update the seller details before creating real invoices. You can generate a password with `openssl rand -hex 32`. Do not commit `.env`. For a terminal run, load the variables with `set -a && . ./.env && set +a`.
-2. Start the complete container stack: `docker compose up --build -d`
-3. Open [http://localhost:8080](http://localhost:8080); the browser will request your Basic Auth credentials.
-4. Run checks with `go test ./...`
+1. Copy `.env.example` to `.env`. Set `POSTGRES_PASSWORD`, a 64-character hex `AUTH_ENCRYPTION_KEY`, and `INITIAL_ADMIN_USERNAME` plus a unique `INITIAL_ADMIN_PASSWORD` of at least 10 characters. Generate secrets with `openssl rand -hex 32`. Keep the database password consistent with the password configured inside an existing `./data` database; changing the environment variable alone does not rotate a database password. Do not commit `.env`. Back up `AUTH_ENCRYPTION_KEY` securely: it is required to decrypt stored TOTP secrets and encrypted passkey credentials. The initial administrator is created only when the database has no users; after creation, these environment variables do not change the account. For a terminal run, load the variables with `set -a && . ./.env && set +a`.
+2. Press F5 in VS Code using **Run Eventkit API**. The pre-launch task starts the PostgreSQL container, and Go connects to it through `127.0.0.1:5432`.
+3. Open [http://localhost:8080](http://localhost:8080) and sign in with the initial administrator credentials.
+4. To run the full app in containers instead, use `docker compose up --build -d` and open [http://localhost:8079](http://localhost:8079).
+5. Run checks with `go test ./...`
 
-The Compose app connects to PostgreSQL over a private Docker network. PostgreSQL has no host-published port; its data is stored in the local `./data` directory, which is excluded from Git and the Docker build context. For native VS Code debugging with **Run Eventkit API**, use a PostgreSQL instance available at `localhost:5432` and set `DATABASE_URL` in `.env` accordingly. The Compose database is intentionally unreachable from host processes.
+PostgreSQL's host port is published only on `127.0.0.1`, not on any network interface, so VS Code's host Go process can connect while the database remains inaccessible from the internet. The app container also connects directly over its private Docker network. Database data is stored in `./data`, excluded from Git and the Docker build context. Leave `DATABASE_URL` blank to build the host connection URL from `POSTGRES_PASSWORD`; set it explicitly only when using a different database.
 
 ## Current functionality
 
@@ -35,10 +36,13 @@ The Compose app connects to PostgreSQL over a private Docker network. PostgreSQL
 - Downloadable UBL 2.1 XML for invoices and quotes.
 - Downloadable PDF copies with invoice items grouped into tag sections.
 - JSON request logs, health check at `/api/healthz`, graceful shutdown, PostgreSQL health checks and persistent database data under `./data`.
+- Persistent user accounts with `admin` and `user` roles. Both roles can use all event and inventory features; only admins can create and edit user accounts.
 
-The XML export is a UBL 2.1 starting point, not a certified national e-invoice profile. Legal e-invoicing requirements vary by country and may require additional mandatory fields, identifiers, payment/tax data, validation and signing. Validate the generated XML against the target profile before production use. Configure the seller details in `.env`; the example values are for local development only.
+Passwords are stored as Argon2id hashes and must be at least 10 characters. Every account must change its initial password and enroll either TOTP or a FIDO2/WebAuthn passkey before accessing the workspace. The password is still required at every login; a passkey is an alternative to TOTP only as the second factor. Login attempts are limited by source address and username, with IPv6 addresses grouped by `/64`; password changes use the MFA attempt throttle and share a four-slot password-hashing limit with login. TOTP codes are single-use, and TOTP secrets and passkey credentials are encrypted in PostgreSQL with AES-GCM using `AUTH_ENCRYPTION_KEY`. WebAuthn ceremonies are short-lived, single-use, and bound to the current authenticated session. Set `WEBAUTHN_RP_ID` to the site hostname and `WEBAUTHN_RP_ORIGINS` to a comma-separated list of exact allowed origins; the localhost defaults support VS Code on port 8080 and Compose on port 8079. Production must use the HTTPS origin and matching RP ID. Browser passkeys require a secure context; browsers permit localhost for local development. From **Account security**, users can add or remove passkeys and disable TOTP. At least one second factor must remain configured; factor changes require a fresh MFA verification within five minutes, and other active sessions are revoked when factors are removed. Users may use either TOTP or a passkey when both are configured. Browser sessions use random, database-backed tokens in HttpOnly, SameSite=Strict cookies; state-changing API requests require a CSRF token. Sessions expire after 12 hours, and changing a user's password revokes their other sessions and clears that user's registered passkeys and TOTP setup. Usernames are case-insensitive. The first admin credentials are used only to bootstrap an empty database. Admins can add and edit normal users; role changes and admin-account edits are not exposed through the UI.
 
-HTTP Basic Auth protects the website, every API endpoint, and the health check. Basic Auth only encodes credentials; it does not encrypt them. For any network deployment, terminate HTTPS at a trusted reverse proxy or ingress, keep the app port private behind it, and inject the credentials from a secret manager. This is a shared login without per-user accounts or roles.
+Passkey registration leaves authenticator attachment unrestricted, so the browser can offer platform authenticators such as Windows Hello, iCloud Keychain and Android's passkey provider, or a roaming FIDO2 key such as a YubiKey. Passkeys require discoverable credentials and user verification; a YubiKey must support both (typically with its FIDO2 PIN configured). On Linux, Chrome can offer Google Password Manager, which backs up and syncs passkeys with the Google Account; compatible browsers can also use FIDO2 security keys. This is not the same as Windows Hello's device-bound, local-only storage. Phones accessing a remote Eventkit server need its HTTPS origin and a matching `WEBAUTHN_RP_ID`; the localhost defaults work only when the browser is on the server device.
+
+For a network deployment, use HTTPS at a trusted reverse proxy or ingress, keep the app port private, and set `AUTH_COOKIE_SECURE=true`; do not expose the app over plaintext HTTP. The default Compose port binding is loopback-only for local use. Use a secret manager for initial admin credentials and remove them from the deployment environment after bootstrapping.
 
 Removing an event also removes its packing-list lines but keeps linked documents and unlinks them. A material cannot be removed while it is used by a packing list. Removing a tag clears that tag from its materials, and removing a quote or invoice permanently removes its line items.
 
@@ -58,3 +62,11 @@ Removing an event also removes its packing-list lines but keeps linked documents
 - `GET /api/documents/{id}/pdf`
 - `GET /api/documents/{id}/ubl.xml`
 - `GET /api/dashboard`
+- `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/logout`
+- `PUT /api/auth/password` (authenticated, current password required)
+- `POST /api/auth/totp/setup`, `POST /api/auth/totp/verify` (authenticated)
+- `DELETE /api/auth/totp` (authenticated; another factor must remain)
+- `GET /api/auth/passkeys`, `DELETE /api/auth/passkeys/{id}` (authenticated; another factor must remain)
+- `POST /api/auth/passkeys/register/begin`, `POST /api/auth/passkeys/register/finish` (authenticated)
+- `POST /api/auth/passkeys/login/begin`, `POST /api/auth/passkeys/login/finish` (password-authenticated session)
+- `GET|POST /api/users`, `PUT /api/users/{id}` (admin only)

@@ -3,11 +3,16 @@ services:
     build:
       context: .
     environment:
-      DATABASE_URL: postgres://eventkit:eventkit@db:5432/eventkit?sslmode=disable
+      DATABASE_URL: postgres://eventkit:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/eventkit?sslmode=disable
       HTTP_ADDR: :8080
       LOG_LEVEL: info
-      BASIC_AUTH_USERNAME: ${BASIC_AUTH_USERNAME:?Set BASIC_AUTH_USERNAME in .env}
-      BASIC_AUTH_PASSWORD: ${BASIC_AUTH_PASSWORD:?Set BASIC_AUTH_PASSWORD in .env}
+      INITIAL_ADMIN_USERNAME: ${INITIAL_ADMIN_USERNAME:-}
+      INITIAL_ADMIN_PASSWORD: ${INITIAL_ADMIN_PASSWORD:-}
+      AUTH_ENCRYPTION_KEY: ${AUTH_ENCRYPTION_KEY:?Set AUTH_ENCRYPTION_KEY in .env}
+      AUTH_COOKIE_SECURE: ${AUTH_COOKIE_SECURE:-false}
+      WEBAUTHN_RP_ID: ${WEBAUTHN_RP_ID:-localhost}
+      WEBAUTHN_RP_ORIGINS: ${WEBAUTHN_RP_ORIGINS:-http://localhost:8080,http://localhost:8079}
+      WEBAUTHN_RP_NAME: ${WEBAUTHN_RP_NAME:-Eventkit}
       SELLER_NAME: ${SELLER_NAME:-Eventkit Demo Company}
       SELLER_STREET: ${SELLER_STREET:-Event Street 1}
       SELLER_POSTAL_CODE: ${SELLER_POSTAL_CODE:-10115}
@@ -15,7 +20,7 @@ services:
       SELLER_COUNTRY_CODE: ${SELLER_COUNTRY_CODE:-DE}
       SELLER_VAT_ID: ${SELLER_VAT_ID:-DE123456789}
     ports:
-      - "8079:8080"
+      - "127.0.0.1:8079:8080"
     networks:
       - backend
     depends_on:
@@ -31,9 +36,11 @@ services:
     environment:
       POSTGRES_DB: eventkit
       POSTGRES_USER: eventkit
-      POSTGRES_PASSWORD: eventkit
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
     expose:
       - "5432"
+    ports:
+      - "127.0.0.1:5432:5432"
     networks:
       - backend
     volumes:

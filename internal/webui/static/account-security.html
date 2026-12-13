@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f6f8">
+    <title>Secure your account — Eventkit</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="login-screen">
+      <section class="login-card security-card">
+        <a class="brand login-brand" href="/">
+          <span class="brand-mark">e</span>
+          <span class="login-font">eventkit<span class="brand-period">.</span></span>
+        </a>
+        <div class="security-lock" aria-hidden="true">⌑</div>
+        <h1 id="security-title">Secure your account</h1>
+        <p id="security-description">Complete these steps before continuing to Eventkit.</p>
+        <div id="security-content" class="security-content" aria-live="polite"></div>
+        <div id="security-error" class="login-error" role="alert" hidden></div>
+        <button id="security-logout" class="button button-secondary security-logout" type="button">Sign out</button>
+      </section>
+    </main>
+    <script src="/shared.js" defer></script>
+    <script src="/account-security.js" defer></script>
+  </body>
+</html>

@@ -43,12 +43,8 @@ func (s *deleteTestRepository) DeleteDocument(context.Context, string) error {
 
 func TestDeleteRoutes(t *testing.T) {
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	auth, err := NewBasicAuthConfig("test-user", "a-long-test-password-12345")
-	if err != nil {
-		t.Fatalf("NewBasicAuthConfig() error = %v", err)
-	}
 	repo := &deleteTestRepository{}
-	router := NewRouter(logger, auth,
+	router := NewRouter(logger, authTestService{}, false,
 		NewMaterialController(service.NewMaterialService(repo), logger),
 		NewTagController(service.NewTagService(repo), logger),
 		NewEventController(service.NewEventService(repo), logger),
@@ -67,8 +63,7 @@ func TestDeleteRoutes(t *testing.T) {
 
 	for _, test := range tests {
 		t.Run(test.want, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodDelete, test.path, nil)
-			request.SetBasicAuth("test-user", "a-long-test-password-12345")
+			request := authenticatedRequest(http.MethodDelete, test.path, true)
 			response := httptest.NewRecorder()
 			router.ServeHTTP(response, request)
 			if response.Code != http.StatusNoContent {
@@ -81,8 +76,7 @@ func TestDeleteRoutes(t *testing.T) {
 	}
 
 	repo.err = domain.ErrInUse
-	request := httptest.NewRequest(http.MethodDelete, "/api/materials/material-id", nil)
-	request.SetBasicAuth("test-user", "a-long-test-password-12345")
+	request := authenticatedRequest(http.MethodDelete, "/api/materials/material-id", true)
 	response := httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	if response.Code != http.StatusConflict || !strings.Contains(response.Body.String(), "packing list") {
@@ -90,8 +84,7 @@ func TestDeleteRoutes(t *testing.T) {
 	}
 
 	repo.err = errors.New("unexpected repository error")
-	request = httptest.NewRequest(http.MethodDelete, "/api/events/event-id", nil)
-	request.SetBasicAuth("test-user", "a-long-test-password-12345")
+	request = authenticatedRequest(http.MethodDelete, "/api/events/event-id", true)
 	response = httptest.NewRecorder()
 	router.ServeHTTP(response, request)
 	if response.Code != http.StatusInternalServerError {

@@ -591,3 +591,571 @@ func (s *Store) Dashboard(ctx context.Context) (domain.Dashboard, error) {
 	}
 	return dashboard, rows.Err()
 }
+
+func (s *Store) HasUsers(ctx context.Context) (bool, error) {
+	var exists bool
+	err := s.db.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users)`).Scan(&exists)
+	return exists, err
+}
+
+func (s *Store) CreateInitialAdmin(ctx context.Context, username, passwordHash string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(2026121301)`); err != nil {
+		return err
+	}
+	var exists bool
+	if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM users)`).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return tx.Commit(ctx)
+	}
+	if _, err := tx.Exec(ctx, `INSERT INTO users (username, password_hash, role) VALUES ($1, $2, 'admin')`, username, passwordHash); err != nil {
+		return fmt.Errorf("create initial admin: %w", err)
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) GetAuthUserByUsername(ctx context.Context, username string) (domain.User, string, error) {
+	var user domain.User
+	var passwordHash string
+	err := s.db.QueryRow(ctx, `
+		SELECT id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at, password_hash
+		FROM users WHERE username = $1`, username,
+	).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt, &passwordHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, "", domain.ErrUnauthorized
+	}
+	return user, passwordHash, err
+}
+
+func (s *Store) GetAuthUserByID(ctx context.Context, id string) (domain.User, string, error) {
+	var user domain.User
+	var passwordHash string
+	err := s.db.QueryRow(ctx, `
+		SELECT id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at, password_hash
+		FROM users WHERE id = $1`, id,
+	).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt, &passwordHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, "", domain.ErrNotFound
+	}
+	return user, passwordHash, err
+}
+
+func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at
+		FROM users ORDER BY username`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	users := make([]domain.User, 0)
+	for rows.Next() {
+		var user domain.User
+		if err := rows.Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt); err != nil {
+			return nil, err
+		}
+		users = append(users, user)
+	}
+	return users, rows.Err()
+}
+
+func (s *Store) CreateUser(ctx context.Context, username, passwordHash string) (domain.User, error) {
+	var user domain.User
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO users (username, password_hash, role)
+		VALUES ($1, $2, 'user')
+		RETURNING id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
+		username, passwordHash,
+	).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
+	if err != nil {
+		return domain.User{}, mapUserWriteError(err)
+	}
+	return user, nil
+}
+
+func (s *Store) UpdateUser(ctx context.Context, id, username, passwordHash string) (domain.User, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.User{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var user domain.User
+	if passwordHash == "" {
+		err = tx.QueryRow(ctx, `
+			UPDATE users SET username = $2, updated_at = now()
+			WHERE id = $1 AND role = 'user'
+			RETURNING id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
+			id, username,
+		).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
+	} else {
+		err = tx.QueryRow(ctx, `
+			UPDATE users SET username = $2, password_hash = $3, password_change_required = true,
+			                 totp_secret_encrypted = NULL, totp_enabled = false, totp_last_step = 0,
+			                 passkey_enabled = false, updated_at = now()
+			WHERE id = $1 AND role = 'user'
+			RETURNING id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
+			id, username, passwordHash,
+		).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.User{}, mapUserWriteError(err)
+	}
+	if passwordHash != "" {
+		if _, err := tx.Exec(ctx, `DELETE FROM webauthn_credentials WHERE user_id = $1`, id); err != nil {
+			return domain.User{}, err
+		}
+		if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE user_id = $1`, id); err != nil {
+			return domain.User{}, err
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.User{}, err
+	}
+	return user, nil
+}
+
+func (s *Store) ChangePassword(ctx context.Context, userID, passwordHash, keepTokenHash string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	command, err := tx.Exec(ctx, `
+		UPDATE users SET password_hash = $2, password_change_required = false, updated_at = now()
+		WHERE id = $1`, userID, passwordHash)
+	if err != nil {
+		return mapUserWriteError(err)
+	}
+	if command.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM auth_sessions
+		WHERE user_id = $1 AND token_hash <> $2`, userID, keepTokenHash); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) SetPendingTOTP(ctx context.Context, userID string, encryptedSecret []byte) error {
+	command, err := s.db.Exec(ctx, `
+		UPDATE users SET totp_secret_encrypted = $2, totp_last_step = 0, updated_at = now()
+		WHERE id = $1 AND totp_enabled = false AND password_change_required = false`,
+		userID, encryptedSecret,
+	)
+	if err != nil {
+		return mapUserWriteError(err)
+	}
+	if command.RowsAffected() == 0 {
+		return domain.ErrConflict
+	}
+	return nil
+}
+
+func (s *Store) GetTOTPSecret(ctx context.Context, userID string) ([]byte, error) {
+	var encrypted []byte
+	err := s.db.QueryRow(ctx, `
+		SELECT totp_secret_encrypted FROM users WHERE id = $1 AND totp_secret_encrypted IS NOT NULL`,
+		userID,
+	).Scan(&encrypted)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, domain.ErrNotFound
+	}
+	return encrypted, err
+}
+
+func (s *Store) TOTPAttemptAllowed(ctx context.Context, userID string) (bool, error) {
+	var allowed bool
+	err := s.db.QueryRow(ctx, `
+		SELECT totp_blocked_until IS NULL OR totp_blocked_until <= now()
+		FROM users WHERE id = $1`, userID).Scan(&allowed)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return false, domain.ErrNotFound
+	}
+	return allowed, err
+}
+
+func (s *Store) RecordTOTPFailure(ctx context.Context, userID string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	var attempts int
+	var blockedUntil *time.Time
+	if err := tx.QueryRow(ctx, `
+		SELECT totp_failed_attempts, totp_blocked_until
+		FROM users WHERE id = $1 FOR UPDATE`, userID,
+	).Scan(&attempts, &blockedUntil); errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	now := time.Now()
+	if blockedUntil != nil && !blockedUntil.After(now) {
+		attempts = 0
+	}
+	attempts++
+	var nextBlock any
+	if attempts >= 10 {
+		nextBlock = now.Add(15 * time.Minute)
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE users SET totp_failed_attempts = $2, totp_blocked_until = $3
+		WHERE id = $1`, userID, attempts, nextBlock); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) CompleteTOTPEnrollment(ctx context.Context, userID, tokenHash string, step int64) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	userResult, err := tx.Exec(ctx, `
+		UPDATE users SET totp_enabled = true, totp_last_step = $2,
+		                 totp_failed_attempts = 0, totp_blocked_until = NULL, updated_at = now()
+		WHERE id = $1 AND totp_secret_encrypted IS NOT NULL AND totp_enabled = false AND totp_last_step < $2`,
+		userID, step,
+	)
+	if err != nil {
+		return err
+	}
+	if userResult.RowsAffected() == 0 {
+		return domain.ErrConflict
+	}
+	sessionResult, err := tx.Exec(ctx, `
+		UPDATE auth_sessions SET mfa_verified = true, mfa_verified_at = now()
+		WHERE token_hash = $1 AND user_id = $2 AND expires_at > now()`,
+		tokenHash, userID,
+	)
+	if err != nil {
+		return err
+	}
+	if sessionResult.RowsAffected() == 0 {
+		return domain.ErrUnauthorized
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) VerifyTOTPSession(ctx context.Context, userID, tokenHash string, step int64) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+	userResult, err := tx.Exec(ctx, `
+		UPDATE users SET totp_last_step = $2,
+		                 totp_failed_attempts = 0, totp_blocked_until = NULL
+		WHERE id = $1 AND totp_enabled = true AND totp_last_step < $2`,
+		userID, step,
+	)
+	if err != nil {
+		return err
+	}
+	if userResult.RowsAffected() == 0 {
+		return domain.ErrUnauthorized
+	}
+	sessionResult, err := tx.Exec(ctx, `
+		UPDATE auth_sessions SET mfa_verified = true, mfa_verified_at = now()
+		WHERE token_hash = $1 AND user_id = $2 AND expires_at > now()`,
+		tokenHash, userID,
+	)
+	if err != nil {
+		return err
+	}
+	if sessionResult.RowsAffected() == 0 {
+		return domain.ErrUnauthorized
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) ListWebAuthnCredentials(ctx context.Context, userID string) ([][]byte, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT credential_encrypted FROM webauthn_credentials
+		WHERE user_id = $1 ORDER BY created_at`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	credentials := make([][]byte, 0)
+	for rows.Next() {
+		var encrypted []byte
+		if err := rows.Scan(&encrypted); err != nil {
+			return nil, err
+		}
+		credentials = append(credentials, encrypted)
+	}
+	return credentials, rows.Err()
+}
+
+func (s *Store) SaveWebAuthnCeremony(ctx context.Context, tokenHash, userID, kind string, sessionData []byte, expiresAt time.Time) error {
+	command, err := s.db.Exec(ctx, `
+		INSERT INTO webauthn_ceremonies (session_token_hash, ceremony_type, user_id, session_data, expires_at)
+		SELECT $1, $2, $3, $4::jsonb, $5
+		WHERE EXISTS (
+			SELECT 1 FROM auth_sessions
+			WHERE token_hash = $1 AND user_id = $3 AND expires_at > now()
+		)
+		ON CONFLICT (session_token_hash, ceremony_type) DO UPDATE
+		SET user_id = EXCLUDED.user_id, session_data = EXCLUDED.session_data, expires_at = EXCLUDED.expires_at`,
+		tokenHash, kind, userID, string(sessionData), expiresAt)
+	if err != nil {
+		return err
+	}
+	if command.RowsAffected() == 0 {
+		return domain.ErrUnauthorized
+	}
+	return nil
+}
+
+func (s *Store) ConsumeWebAuthnCeremony(ctx context.Context, tokenHash, kind string) (string, []byte, error) {
+	var userID string
+	var sessionData []byte
+	err := s.db.QueryRow(ctx, `
+		DELETE FROM webauthn_ceremonies
+		WHERE session_token_hash = $1 AND ceremony_type = $2 AND expires_at > now()
+		RETURNING user_id::text, session_data`, tokenHash, kind,
+	).Scan(&userID, &sessionData)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", nil, domain.ErrInvalidPasskey
+	}
+	return userID, sessionData, err
+}
+
+func (s *Store) CompleteWebAuthnRegistration(ctx context.Context, userID, tokenHash string, credentialID, encryptedCredential []byte) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO webauthn_credentials (credential_id, user_id, credential_encrypted)
+		SELECT $1, id, $3 FROM users
+		WHERE id = $2 AND password_change_required = false`,
+		credentialID, userID, encryptedCredential); err != nil {
+		return mapUserWriteError(err)
+	}
+	userResult, err := tx.Exec(ctx, `
+		UPDATE users SET passkey_enabled = true, updated_at = now() WHERE id = $1`,
+		userID)
+	if err != nil {
+		return err
+	}
+	if userResult.RowsAffected() == 0 {
+		return domain.ErrUnauthorized
+	}
+	sessionResult, err := tx.Exec(ctx, `
+		UPDATE auth_sessions SET mfa_verified = true, mfa_verified_at = now()
+		WHERE token_hash = $1 AND user_id = $2 AND expires_at > now()`,
+		tokenHash, userID)
+	if err != nil {
+		return err
+	}
+	if sessionResult.RowsAffected() == 0 {
+		return domain.ErrUnauthorized
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) CompleteWebAuthnLogin(ctx context.Context, userID, tokenHash string, credentialID, encryptedCredential []byte) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	credentialResult, err := tx.Exec(ctx, `
+		UPDATE webauthn_credentials SET credential_encrypted = $3, last_used_at = now()
+		WHERE user_id = $1 AND credential_id = $2`,
+		userID, credentialID, encryptedCredential)
+	if err != nil {
+		return err
+	}
+	if credentialResult.RowsAffected() == 0 {
+		return domain.ErrInvalidPasskey
+	}
+	sessionResult, err := tx.Exec(ctx, `
+		UPDATE auth_sessions SET mfa_verified = true, mfa_verified_at = now()
+		WHERE token_hash = $1 AND user_id = $2 AND expires_at > now()`,
+		tokenHash, userID)
+	if err != nil {
+		return err
+	}
+	if sessionResult.RowsAffected() == 0 {
+		return domain.ErrUnauthorized
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) DisableTOTP(ctx context.Context, userID, tokenHash string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var totpEnabled bool
+	if err := tx.QueryRow(ctx, `SELECT totp_enabled FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&totpEnabled); errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	if !totpEnabled {
+		return domain.ErrNotFound
+	}
+	if err := lockVerifiedAuthSession(ctx, tx, userID, tokenHash); err != nil {
+		return err
+	}
+	var passkeyCount int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM webauthn_credentials WHERE user_id = $1`, userID).Scan(&passkeyCount); err != nil {
+		return err
+	}
+	if passkeyCount == 0 {
+		return domain.ErrMFAFactorRequired
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE users SET totp_secret_encrypted = NULL, totp_enabled = false, totp_last_step = 0,
+		                 totp_failed_attempts = 0, totp_blocked_until = NULL, updated_at = now()
+		WHERE id = $1`, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM auth_sessions WHERE user_id = $1 AND token_hash <> $2`,
+		userID, tokenHash); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func (s *Store) DeleteWebAuthnCredential(ctx context.Context, userID, tokenHash string, credentialID []byte) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var totpEnabled bool
+	if err := tx.QueryRow(ctx, `SELECT totp_enabled FROM users WHERE id = $1 FOR UPDATE`, userID).Scan(&totpEnabled); errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrNotFound
+	} else if err != nil {
+		return err
+	}
+	if err := lockVerifiedAuthSession(ctx, tx, userID, tokenHash); err != nil {
+		return err
+	}
+	var passkeyCount int
+	if err := tx.QueryRow(ctx, `SELECT count(*) FROM webauthn_credentials WHERE user_id = $1`, userID).Scan(&passkeyCount); err != nil {
+		return err
+	}
+	if !totpEnabled && passkeyCount <= 1 {
+		return domain.ErrMFAFactorRequired
+	}
+	result, err := tx.Exec(ctx, `
+		DELETE FROM webauthn_credentials WHERE user_id = $1 AND credential_id = $2`,
+		userID, credentialID)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	if _, err := tx.Exec(ctx, `
+		UPDATE users SET passkey_enabled = ($2 > 0), updated_at = now() WHERE id = $1`,
+		userID, passkeyCount-1); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `
+		DELETE FROM auth_sessions WHERE user_id = $1 AND token_hash <> $2`,
+		userID, tokenHash); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
+func lockVerifiedAuthSession(ctx context.Context, tx pgx.Tx, userID, tokenHash string) error {
+	var verified, recent bool
+	err := tx.QueryRow(ctx, `
+		SELECT mfa_verified,
+		       COALESCE(mfa_verified_at >= now() - ($3 * interval '1 second'), false)
+		FROM auth_sessions
+		WHERE token_hash = $1 AND user_id = $2 AND expires_at > now()
+		FOR UPDATE`, tokenHash, userID, domain.MFAReauthenticationWindow.Seconds()).Scan(&verified, &recent)
+	if errors.Is(err, pgx.ErrNoRows) || (err == nil && !verified) {
+		return domain.ErrUnauthorized
+	}
+	if err == nil && !recent {
+		return domain.ErrMFAReauthenticationRequired
+	}
+	return err
+}
+
+func (s *Store) CreateSession(ctx context.Context, tokenHash, csrfHash, userID string, expiresAt time.Time) error {
+	if _, err := s.db.Exec(ctx, `DELETE FROM auth_sessions WHERE expires_at <= now()`); err != nil {
+		return err
+	}
+	_, err := s.db.Exec(ctx, `
+		INSERT INTO auth_sessions (token_hash, csrf_hash, user_id, expires_at)
+		VALUES ($1, $2, $3, $4)`, tokenHash, csrfHash, userID, expiresAt)
+	return err
+}
+
+func (s *Store) GetSession(ctx context.Context, tokenHash string) (domain.User, string, error) {
+	var user domain.User
+	var csrfHash string
+	err := s.db.QueryRow(ctx, `
+		SELECT u.id::text, u.username, u.role, u.password_change_required, u.totp_enabled, u.passkey_enabled,
+		       s.mfa_verified,
+		       COALESCE(s.mfa_verified_at >= now() - ($1 * interval '1 second'), false),
+		       u.created_at, s.csrf_hash
+		FROM auth_sessions s JOIN users u ON u.id = s.user_id
+		WHERE s.token_hash = $2 AND s.expires_at > now()`,
+		domain.MFAReauthenticationWindow.Seconds(), tokenHash,
+	).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled,
+		&user.MFAVerified, &user.MFAVerifiedRecently, &user.CreatedAt, &csrfHash)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, "", domain.ErrUnauthorized
+	}
+	return user, csrfHash, err
+}
+
+func (s *Store) DeleteSession(ctx context.Context, tokenHash string) error {
+	_, err := s.db.Exec(ctx, `DELETE FROM auth_sessions WHERE token_hash = $1`, tokenHash)
+	return err
+}
+
+func (s *Store) DeleteSessionsForUser(ctx context.Context, userID string) error {
+	_, err := s.db.Exec(ctx, `DELETE FROM auth_sessions WHERE user_id = $1`, userID)
+	return err
+}
+
+func (s *Store) DeleteExpiredSessions(ctx context.Context) error {
+	_, err := s.db.Exec(ctx, `DELETE FROM auth_sessions WHERE expires_at <= now()`)
+	return err
+}
+
+func mapUserWriteError(err error) error {
+	var postgresError *pgconn.PgError
+	if errors.As(err, &postgresError) {
+		switch postgresError.Code {
+		case "23505":
+			return domain.ErrAlreadyExists
+		case "22P02":
+			return domain.ErrInvalidInput
+		}
+	}
+	return err
+}

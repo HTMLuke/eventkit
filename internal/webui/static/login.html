@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="theme-color" content="#f5f6f8">
+    <title>Sign in — Eventkit</title>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <main class="login-screen">
+      <section class="login-card">
+        <a class="brand login-brand" href="/login.html">
+          <span class="brand-mark">e</span>
+          <span class="login-font">eventkit<span class="brand-period">.</span></span>
+        </a>
+        <h1>Welcome back</h1>
+        <p>Sign in to manage your event workspace.</p>
+        <form id="login-form" class="login-form">
+          <label class="field">
+            <span>Username</span>
+            <input class="form-control" name="username" type="text" autocomplete="username" required autofocus>
+          </label>
+          <label class="field">
+            <span>Password</span>
+            <input class="form-control" name="password" type="password" autocomplete="current-password" required>
+          </label>
+          <div id="login-error" class="login-error" role="alert" hidden></div>
+          <button class="button button-primary" type="submit">Sign in</button>
+        </form>
+      </section>
+    </main>
+    <script src="/shared.js" defer></script>
+    <script src="/login.js" defer></script>
+  </body>
+</html>

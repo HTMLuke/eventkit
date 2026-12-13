@@ -6,12 +6,20 @@ import (
 )
 
 var (
-	ErrNotFound      = errors.New("record not found")
-	ErrConflict      = errors.New("requested quantity exceeds availability")
-	ErrInvalidInput  = errors.New("invalid input")
-	ErrAlreadyExists = errors.New("record already exists")
-	ErrInUse         = errors.New("record is in use")
+	ErrNotFound                    = errors.New("record not found")
+	ErrConflict                    = errors.New("requested quantity exceeds availability")
+	ErrInvalidInput                = errors.New("invalid input")
+	ErrAlreadyExists               = errors.New("record already exists")
+	ErrInUse                       = errors.New("record is in use")
+	ErrUnauthorized                = errors.New("invalid credentials")
+	ErrInvalidTOTP                 = errors.New("invalid or expired authenticator code")
+	ErrInvalidPasskey              = errors.New("invalid or expired passkey challenge")
+	ErrInvalidCurrentPassword      = errors.New("current password is incorrect")
+	ErrMFAFactorRequired           = errors.New("at least one second factor must remain enabled")
+	ErrMFAReauthenticationRequired = errors.New("verify your second factor again before changing security settings")
 )
+
+const MFAReauthenticationWindow = 5 * time.Minute
 
 type Material struct {
 	ID             string    `json:"id"`

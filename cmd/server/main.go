@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -29,15 +31,10 @@ func main() {
 }
 
 func run(logger *slog.Logger) error {
-	auth, err := httpapi.NewBasicAuthConfig(
-		os.Getenv("BASIC_AUTH_USERNAME"),
-		os.Getenv("BASIC_AUTH_PASSWORD"),
-	)
+	databaseURL, err := configuredDatabaseURL(os.Getenv("DATABASE_URL"), os.Getenv("POSTGRES_PASSWORD"))
 	if err != nil {
-		return fmt.Errorf("configure HTTP Basic Auth: %w", err)
+		return err
 	}
-
-	databaseURL := env("DATABASE_URL", "postgres://eventkit:eventkit@localhost:5432/eventkit?sslmode=disable")
 	startupCtx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	store, err := postgres.New(startupCtx, databaseURL)
@@ -46,7 +43,18 @@ func run(logger *slog.Logger) error {
 	}
 	defer store.Close()
 
-	handler := httpapi.NewRouter(logger, auth,
+	auth, err := service.NewAuthService(store, os.Getenv("AUTH_ENCRYPTION_KEY"), webAuthnConfig())
+	if err != nil {
+		return err
+	}
+	if err := auth.EnsureInitialAdmin(startupCtx, os.Getenv("INITIAL_ADMIN_USERNAME"), os.Getenv("INITIAL_ADMIN_PASSWORD")); err != nil {
+		return err
+	}
+	cookieSecure, err := strconv.ParseBool(env("AUTH_COOKIE_SECURE", "false"))
+	if err != nil {
+		return fmt.Errorf("parse AUTH_COOKIE_SECURE: %w", err)
+	}
+	handler := httpapi.NewRouter(logger, auth, cookieSecure,
 		httpapi.NewDashboardController(service.NewDashboardService(store), logger),
 		httpapi.NewMaterialController(service.NewMaterialService(store), logger),
 		httpapi.NewEventController(service.NewEventService(store), logger),
@@ -83,6 +91,39 @@ func run(logger *slog.Logger) error {
 		}
 	}
 	return nil
+}
+
+func webAuthnConfig() service.WebAuthnConfig {
+	origins := strings.Split(env("WEBAUTHN_RP_ORIGINS", "http://localhost:8080,http://localhost:8079"), ",")
+	for i := range origins {
+		origins[i] = strings.TrimSpace(origins[i])
+	}
+	return service.WebAuthnConfig{
+		RPID: env("WEBAUTHN_RP_ID", "localhost"), RPOrigins: origins,
+		RPName: env("WEBAUTHN_RP_NAME", "Eventkit"),
+	}
+}
+
+func configuredDatabaseURL(configured, password string) (string, error) {
+	const legacyURL = "postgres://eventkit:eventkit@localhost:5432/eventkit?sslmode=disable"
+	configured = strings.TrimSpace(configured)
+	password = strings.TrimSpace(password)
+	if configured != "" && configured != legacyURL {
+		return configured, nil
+	}
+	if password == "" {
+		if configured == legacyURL {
+			return configured, nil
+		}
+		return "", errors.New("set POSTGRES_PASSWORD or configure DATABASE_URL")
+	}
+	return (&url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword("eventkit", password),
+		Host:     "localhost:5432",
+		Path:     "/eventkit",
+		RawQuery: "sslmode=disable",
+	}).String(), nil
 }
 
 func httpapiSeller() httpapi.SellerConfig {
@@ -124,10 +165,6 @@ func healthcheck() int {
 	if err != nil {
 		return 1
 	}
-	request.SetBasicAuth(
-		strings.TrimSpace(os.Getenv("BASIC_AUTH_USERNAME")),
-		os.Getenv("BASIC_AUTH_PASSWORD"),
-	)
 	response, err := client.Do(request)
 	if err != nil {
 		return 1

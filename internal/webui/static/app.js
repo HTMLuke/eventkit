@@ -1,15 +1,14 @@
-const state = { page: "dashboard", events: [], materials: [], tags: [], documents: [], selectedEvent: null, filter: "", materialTab: "materials", readNotifications: new Set() };
+const state = { page: "dashboard", events: [], materials: [], tags: [], documents: [], users: [], currentUser: null, selectedEvent: null, filter: "", materialTab: "materials", readNotifications: new Set() };
 const titles = {
-  dashboard: ["Good morning", "Here’s your event operation at a glance."],
+  dashboard: ["Overview", "Here’s your event operation at a glance."],
   materials: ["Materials", "Keep track of your rental inventory and availability."],
   events: ["Events & packing", "Plan upcoming jobs and build the packing lists."],
-  documents: ["Quotes & invoices", "Create customer documents and export UBL XML."]
+  documents: ["Quotes & invoices", "Create customer documents and export UBL XML."],
+  users: ["User management", "Create and update normal user accounts."]
 };
 
 const $ = (selector) => document.querySelector(selector);
-const escapeHTML = (value = "") => String(value).replace(/[&<>"']/g, (char) => ({
-  "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
-}[char]));
+const { escapeHTML, setCSRFToken } = window.Eventkit;
 const money = (cents, currency = "EUR") => new Intl.NumberFormat(undefined, {
   style: "currency", currency, maximumFractionDigits: 2
 }).format((cents || 0) / 100);
@@ -17,18 +16,9 @@ const date = (value) => new Date(`${value}T12:00:00`);
 const shortDate = (value) => date(value).toLocaleDateString(undefined, { day: "2-digit", month: "short" });
 const monthDay = (value) => ({ day: date(value).toLocaleDateString(undefined, { day: "2-digit" }), month: date(value).toLocaleDateString(undefined, { month: "short" }) });
 
-async function api(url, options = {}) {
-  const response = await fetch(url, {
-    ...options,
-    headers: { "Content-Type": "application/json", ...(options.headers || {}) }
-  });
-  if (!response.ok) {
-    const body = await response.json().catch(() => ({}));
-    throw new Error(body.error || `Request failed (${response.status})`);
-  }
-  if (response.status === 204) return null;
-  return response.json();
-}
+const api = (url, options = {}) => window.Eventkit.api(url, options, {
+  onUnauthorized: () => window.location.replace("/login.html?expired=1")
+});
 
 function openTagModal() {
   openModal("Add a tag", "Create a tag to classify materials and group invoices.", `<div class="form-grid">${field("Tag name", "name", "text", true, "e.g. Lighting", true)}</div>`, "Add tag", async (event) => {
@@ -50,11 +40,15 @@ function toast(message, error = false) {
 }
 
 function setPage(page) {
+  if (page === "users" && state.currentUser?.role !== "admin") return;
+  closeAccountMenu();
   state.page = page;
   state.selectedEvent = null;
   state.filter = "";
   if (page === "materials") state.materialTab = "materials";
-  document.querySelectorAll(".nav-link").forEach((el) => el.classList.toggle("active", el.dataset.page === page));
+  document.querySelectorAll(".nav-link, .account-menu-item[data-page]").forEach((el) => {
+    el.classList.toggle("active", el.dataset.page === page);
+  });
   renderPage();
 }
 
@@ -102,7 +96,7 @@ function updateNotifications() {
 function renderNotificationPanel(items = getNotifications()) {
   const list = $("#notification-list");
   list.innerHTML = items.length
-    ? items.map((item) => `<button type="button" class="notification-item ${state.readNotifications.has(item.id) ? "" : "unread"}" onclick="openNotification('${escapeHTML(item.id)}')"><strong>${escapeHTML(item.title)}</strong><span>${escapeHTML(item.description)}</span></button>`).join("")
+    ? items.map((item) => `<button type="button" class="notification-item ${state.readNotifications.has(item.id) ? "" : "unread"}" data-action="open-notification" data-id="${escapeHTML(item.id)}"><strong>${escapeHTML(item.title)}</strong><span>${escapeHTML(item.description)}</span></button>`).join("")
     : `<div class="notification-empty">You're all caught up.</div>`;
 }
 
@@ -131,9 +125,12 @@ function openNotification(id) {
 
 async function renderPage() {
   const [title, subtitle] = titles[state.page];
-  $("#breadcrumb-current").textContent = state.selectedEvent ? "Packing list" : title === "Good morning" ? "Overview" : title;
+  const headingTitle = state.page === "dashboard"
+    ? `Welcome back, ${escapeHTML(state.currentUser?.username || "")}`
+    : title;
+  $("#breadcrumb-current").textContent = state.selectedEvent ? "Packing list" : title;
   $("#page-heading").innerHTML = state.selectedEvent ? "" : `
-    <div><h1>${title === "Good morning" ? "Good morning, Alex" : title}</h1><p>${subtitle}</p></div>
+    <div><h1>${headingTitle}</h1><p>${subtitle}</p></div>
     <div class="heading-actions">${headingButtons()}</div>`;
   try {
     await loadCommon();
@@ -143,17 +140,95 @@ async function renderPage() {
     if (state.page === "materials") return renderMaterials();
     if (state.page === "events") return renderEvents();
     if (state.page === "documents") return renderDocuments();
+    if (state.page === "users") {
+      state.users = await api("/api/users");
+      return renderUsersPage();
+    }
   } catch (error) {
-    $("#content").innerHTML = `<section class="panel empty-state"><strong>Couldn’t load your workspace</strong>${escapeHTML(error.message)}<br><br><button class="button button-secondary" onclick="renderPage()">Try again</button></section>`;
+    $("#content").innerHTML = `<section class="panel empty-state"><strong>Couldn’t load your workspace</strong>${escapeHTML(error.message)}<br><br><button class="button button-secondary" data-action="retry">Try again</button></section>`;
   }
 }
 
 function headingButtons() {
-  if (state.page === "materials" && state.materialTab === "tags") return `<button class="button button-primary" onclick="openTagModal()">＋ Add tag</button>`;
-  if (state.page === "materials") return `<button class="button button-primary" onclick="openMaterialModal()">＋ Add material</button>`;
-  if (state.page === "events") return `<button class="button button-primary" onclick="openEventModal()">＋ New event</button>`;
-  if (state.page === "documents") return `<button class="button button-secondary" onclick="openDocumentModal('quote')">＋ New quote</button><button class="button button-primary" onclick="openDocumentModal('invoice')">＋ New invoice</button>`;
-  return `<button class="button button-secondary" onclick="setPage('events')">View calendar</button><button class="button button-primary" onclick="openEventModal()">＋ New event</button>`;
+  if (state.page === "users") return `<button class="button button-primary" data-action="add-user">＋ Add user</button>`;
+  if (state.page === "materials" && state.materialTab === "tags") return `<button class="button button-primary" data-action="add-tag">＋ Add tag</button>`;
+  if (state.page === "materials") return `<button class="button button-primary" data-action="add-material">＋ Add material</button>`;
+  if (state.page === "events") return `<button class="button button-primary" data-action="add-event">＋ New event</button>`;
+  if (state.page === "documents") return `<button class="button button-secondary" data-action="add-quote">＋ New quote</button><button class="button button-primary" data-action="add-invoice">＋ New invoice</button>`;
+  return `<button class="button button-secondary" data-action="set-page" data-page="events">View calendar</button><button class="button button-primary" data-action="add-event">＋ New event</button>`;
+}
+
+function renderUsersPage() {
+  $("#content").innerHTML = `<section class="panel">
+    <div class="panel-header"><div><div class="panel-title">Normal users</div><div class="panel-subtitle">User accounts can use all event and inventory features.</div></div></div>
+    ${state.users.filter((user) => user.role === "user").length
+      ? `<div class="table-wrap"><table><thead><tr><th>Username</th><th>Role</th><th>Created</th><th></th></tr></thead><tbody>${state.users.filter((user) => user.role === "user").map((user) => `<tr><td>${escapeHTML(user.username)}</td><td>Normal user</td><td>${new Date(user.created_at).toLocaleDateString()}</td><td><div class="table-actions"><button class="text-button" data-action="edit-user" data-id="${escapeHTML(user.id)}">Edit</button></div></td></tr>`).join("")}</tbody></table></div>`
+      : `<div class="empty-state"><strong>No normal users yet</strong>Add a user to give them access to the workspace.</div>`}
+  </section>`;
+}
+
+function openUserModal(userID = "") {
+  const existing = state.users.find((item) => item.id === userID);
+  const isEditing = Boolean(existing);
+  const body = `<div class="form-grid">
+    ${field("Username", "username", "text", true, "3–64 letters, digits, dot, dash or underscore", true, existing?.username || "")}
+    ${field(isEditing ? "New password (optional)" : "Password", "password", "password", !isEditing, isEditing ? "Leave blank to keep current password" : "At least 10 characters", true, "", 10, 128)}
+  </div>`;
+  openModal(isEditing ? "Edit normal user" : "Add normal user", "Passwords are stored as Argon2id hashes.", body, isEditing ? "Save changes" : "Create user", async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.currentTarget));
+    try {
+      await api(isEditing ? `/api/users/${userID}` : "/api/users", {
+        method: isEditing ? "PUT" : "POST",
+        body: JSON.stringify({ username: data.username, password: data.password })
+      });
+      closeModal();
+      toast(isEditing ? "User updated" : "User created");
+      await renderPage();
+    } catch (error) { toast(error.message, true); }
+  });
+}
+
+function openPasswordModal() {
+  const body = `<div class="form-grid">
+    ${field("Current password", "current_password", "password", true, "", true)}
+    ${field("New password", "new_password", "password", true, "At least 10 characters", true)}
+    ${field("Confirm new password", "confirm_password", "password", true, "", true)}
+  </div>`;
+  openModal("Change password", "Your other active sessions will be signed out.", body, "Update password", async (event) => {
+    event.preventDefault();
+    const data = Object.fromEntries(new FormData(event.currentTarget));
+    if (data.new_password !== data.confirm_password) {
+      toast("New passwords do not match", true);
+      return;
+    }
+    try {
+      await api("/api/auth/password", {
+        method: "PUT",
+        body: JSON.stringify({ current_password: data.current_password, new_password: data.new_password })
+      });
+      closeModal();
+      toast("Password updated");
+    } catch (error) { toast(error.message, true); }
+  });
+}
+
+function initializeWorkspace(user, csrfToken) {
+  state.currentUser = user;
+  setCSRFToken(csrfToken);
+  $("#users-nav").hidden = user.role !== "admin";
+  $("#profile-username").textContent = user.username;
+  $("#profile-role").textContent = user.role === "admin" ? "Administrator" : "Normal user";
+  $("#top-username").textContent = user.username;
+}
+
+async function signOut() {
+  try {
+    await api("/api/auth/logout", { method: "POST" });
+  } catch (error) {
+    toast(error.message, true);
+  }
+  window.location.replace("/login.html");
 }
 
 async function renderDashboard() {
@@ -168,16 +243,16 @@ async function renderDashboard() {
     </div>
     <div class="dashboard-grid">
       <section class="panel">
-        <div class="panel-header"><div><div class="panel-title">Inventory snapshot</div><div class="panel-subtitle">A quick look at your materials</div></div><button class="text-button" onclick="setPage('materials')">View materials →</button></div>
-        ${recent.length ? materialTable(recent, false) : emptyState("No materials yet", "Add your first item to start tracking stock.", "Add material", "openMaterialModal()")}
+        <div class="panel-header"><div><div class="panel-title">Inventory snapshot</div><div class="panel-subtitle">A quick look at your materials</div></div><button class="text-button" data-action="set-page" data-page="materials">View materials →</button></div>
+        ${recent.length ? materialTable(recent, false) : emptyState("No materials yet", "Add your first item to start tracking stock.", "Add material", "add-material")}
       </section>
       <section class="panel">
-        <div class="panel-header"><div><div class="panel-title">Upcoming events</div><div class="panel-subtitle">What’s coming up next</div></div><button class="text-button" onclick="setPage('events')">View all →</button></div>
+        <div class="panel-header"><div><div class="panel-title">Upcoming events</div><div class="panel-subtitle">What’s coming up next</div></div><button class="text-button" data-action="set-page" data-page="events">View all →</button></div>
         ${eventList(dashboard.recent_events || [])}
       </section>
     </div>
     <section class="panel list-panel">
-      <div class="panel-header"><div><div class="panel-title">Recent documents</div><div class="panel-subtitle">Quotes and invoices you’ve created</div></div><button class="text-button" onclick="setPage('documents')">View documents →</button></div>
+      <div class="panel-header"><div><div class="panel-title">Recent documents</div><div class="panel-subtitle">Quotes and invoices you’ve created</div></div><button class="text-button" data-action="set-page" data-page="documents">View documents →</button></div>
       ${documentTable(state.documents.slice(0, 4))}
     </section>`;
 }
@@ -188,15 +263,15 @@ function statCard(label, value, foot, icon, color) {
 
 function materialTable(items, actions = true) {
   return `<div class="table-wrap"><table><thead><tr><th>Material</th><th>Tag</th><th>In stock</th><th>Available now</th><th>Daily rate</th>${actions ? "<th></th>" : ""}</tr></thead><tbody>
-    ${items.map((item) => `<tr><td><div class="material-name"><span class="item-thumb">▦</span><span>${escapeHTML(item.name)}<span class="sku-label">${escapeHTML(item.sku)}</span></span></div></td><td>${escapeHTML(item.tag || "Untagged")}</td><td>${item.total_quantity}</td><td><span class="availability"><i class="stock-dot ${item.available_now < Math.max(1, item.total_quantity * .2) ? "low" : ""}"></i>${item.available_now} available</span></td><td>${money(item.daily_rate_cents)}</td>${actions ? `<td><div class="table-actions"><button type="button" class="delete-button" aria-label="Remove ${escapeHTML(item.name)}" onclick="deleteMaterial('${item.id}')">Remove</button></div></td>` : ""}</tr>`).join("")}
+    ${items.map((item) => `<tr><td><div class="material-name"><span class="item-thumb">▦</span><span>${escapeHTML(item.name)}<span class="sku-label">${escapeHTML(item.sku)}</span></span></div></td><td>${escapeHTML(item.tag || "Untagged")}</td><td>${item.total_quantity}</td><td><span class="availability"><i class="stock-dot ${item.available_now < Math.max(1, item.total_quantity * .2) ? "low" : ""}"></i>${item.available_now} available</span></td><td>${money(item.daily_rate_cents)}</td>${actions ? `<td><div class="table-actions"><button type="button" class="delete-button" aria-label="Remove ${escapeHTML(item.name)}" data-action="delete-material" data-id="${escapeHTML(item.id)}">Remove</button></div></td>` : ""}</tr>`).join("")}
     </tbody></table></div>`;
 }
 
 function eventList(events) {
-  if (!events.length) return emptyState("Nothing on the calendar yet", "Create an event to start a packing list.", "Create event", "openEventModal()");
+  if (!events.length) return emptyState("Nothing on the calendar yet", "Create an event to start a packing list.", "Create event", "add-event");
   return `<div class="event-list">${events.map((event) => {
     const d = monthDay(event.starts_on);
-    return `<div class="event-row" onclick="openPackingList('${event.id}')"><div class="event-date"><span>${d.month}</span><strong>${d.day}</strong></div><div class="event-info"><strong>${escapeHTML(event.name)}</strong><span>${escapeHTML(event.customer_name)} · ${escapeHTML(event.location)}</span></div><span class="badge event-status">Confirmed</span></div>`;
+    return `<div class="event-row" data-action="open-packing-list" data-event-id="${escapeHTML(event.id)}" tabindex="0"><div class="event-date"><span>${d.month}</span><strong>${d.day}</strong></div><div class="event-info"><strong>${escapeHTML(event.name)}</strong><span>${escapeHTML(event.customer_name)} · ${escapeHTML(event.location)}</span></div><span class="badge event-status">Confirmed</span></div>`;
   }).join("")}</div>`;
 }
 
@@ -205,14 +280,14 @@ function renderMaterials() {
   const rows = state.materials.filter((item) => `${item.name} ${item.sku} ${item.tag}`.toLowerCase().includes(state.filter.toLowerCase()));
   $("#content").innerHTML = `${materialTabs()}<section class="panel">
     <div class="panel-header"><div><div class="panel-title">All materials <span class="nav-count">(${state.materials.length})</span></div><div class="panel-subtitle">Stock and availability today</div></div>
-      <div class="section-tools"><input class="search-box" placeholder="⌕  Search materials..." value="${escapeHTML(state.filter)}" oninput="setFilter(this.value)"></div>
-    </div>${rows.length ? materialTable(rows) : emptyState("No matching materials", "Try another search or add an item.", "Add material", "openMaterialModal()")}</section>`;
+      <div class="section-tools"><input class="search-box" placeholder="⌕  Search materials..." value="${escapeHTML(state.filter)}" data-action="set-filter"></div>
+    </div>${rows.length ? materialTable(rows) : emptyState("No matching materials", "Try another search or add an item.", "Add material", "add-material")}</section>`;
 }
 
 function materialTabs() {
   return `<div class="material-tabs" role="tablist" aria-label="Material management">
-    <button role="tab" aria-selected="${state.materialTab === "materials"}" class="${state.materialTab === "materials" ? "selected" : ""}" onclick="setMaterialTab('materials')">Materials <span>${state.materials.length}</span></button>
-    <button role="tab" aria-selected="${state.materialTab === "tags"}" class="${state.materialTab === "tags" ? "selected" : ""}" onclick="setMaterialTab('tags')">Tags <span>${state.tags.length}</span></button>
+    <button role="tab" aria-selected="${state.materialTab === "materials"}" class="${state.materialTab === "materials" ? "selected" : ""}" data-action="material-tab" data-tab="materials">Materials <span>${state.materials.length}</span></button>
+    <button role="tab" aria-selected="${state.materialTab === "tags"}" class="${state.materialTab === "tags" ? "selected" : ""}" data-action="material-tab" data-tab="tags">Tags <span>${state.tags.length}</span></button>
   </div>`;
 }
 
@@ -229,21 +304,21 @@ function renderTags() {
   });
   $("#content").innerHTML = `${materialTabs()}<section class="panel">
     <div class="panel-header"><div><div class="panel-title">Material tags</div><div class="panel-subtitle">Organize equipment and group invoice lines</div></div></div>
-    ${state.tags.length ? `<div class="table-wrap"><table><thead><tr><th>Tag</th><th>Materials</th><th></th></tr></thead><tbody>${state.tags.map((tag) => `<tr><td>${escapeHTML(tag.name)}</td><td>${counts.get(tag.id) || 0}</td><td><div class="table-actions"><button type="button" class="delete-button" aria-label="Remove ${escapeHTML(tag.name)} tag" onclick="deleteTag('${tag.id}')">Remove</button></div></td></tr>`).join("")}</tbody></table></div>` : emptyState("No tags yet", "Add tags such as Lighting or Sound to organize materials.", "Add tag", "openTagModal()")}
+    ${state.tags.length ? `<div class="table-wrap"><table><thead><tr><th>Tag</th><th>Materials</th><th></th></tr></thead><tbody>${state.tags.map((tag) => `<tr><td>${escapeHTML(tag.name)}</td><td>${counts.get(tag.id) || 0}</td><td><div class="table-actions"><button type="button" class="delete-button" aria-label="Remove ${escapeHTML(tag.name)} tag" data-action="delete-tag" data-id="${escapeHTML(tag.id)}">Remove</button></div></td></tr>`).join("")}</tbody></table></div>` : emptyState("No tags yet", "Add tags such as Lighting or Sound to organize materials.", "Add tag", "add-tag")}
   </section>`;
 }
 
 function renderEvents() {
   const events = state.events.filter((event) => `${event.name} ${event.customer_name} ${event.location}`.toLowerCase().includes(state.filter.toLowerCase()));
   $("#content").innerHTML = `<section class="panel">
-    <div class="panel-header"><div><div class="panel-title">Event schedule</div><div class="panel-subtitle">${state.events.length} event${state.events.length === 1 ? "" : "s"} · select an event to manage its packing list</div></div><div class="section-tools"><input class="search-box" placeholder="⌕  Search events..." value="${escapeHTML(state.filter)}" oninput="setFilter(this.value)"></div></div>
-    ${events.length ? `<div class="event-grid" style="padding:17px">${events.map(eventCard).join("")}</div>` : emptyState("No events yet", "Create an event to reserve materials and build its packing list.", "Create event", "openEventModal()")}</section>`;
+    <div class="panel-header"><div><div class="panel-title">Event schedule</div><div class="panel-subtitle">${state.events.length} event${state.events.length === 1 ? "" : "s"} · select an event to manage its packing list</div></div><div class="section-tools"><input class="search-box" placeholder="⌕  Search events..." value="${escapeHTML(state.filter)}" data-action="set-filter"></div></div>
+    ${events.length ? `<div class="event-grid" style="padding:17px">${events.map(eventCard).join("")}</div>` : emptyState("No events yet", "Create an event to reserve materials and build its packing list.", "Create event", "add-event")}</section>`;
 }
 
 function eventCard(event) {
   const d = monthDay(event.starts_on);
-  return `<article class="event-card" onclick="openPackingList('${event.id}')">
-    <div class="event-card-top"><div class="event-date"><span>${d.month}</span><strong>${d.day}</strong></div><div class="event-card-actions"><span class="badge">Confirmed</span><button type="button" class="delete-button" aria-label="Remove ${escapeHTML(event.name)} event" onclick="event.stopPropagation();deleteEvent('${event.id}')">Remove</button></div></div>
+  return `<article class="event-card" data-action="open-packing-list" data-event-id="${escapeHTML(event.id)}" tabindex="0">
+    <div class="event-card-top"><div class="event-date"><span>${d.month}</span><strong>${d.day}</strong></div><div class="event-card-actions"><span class="badge">Confirmed</span><button type="button" class="delete-button" aria-label="Remove ${escapeHTML(event.name)} event" data-action="delete-event" data-id="${escapeHTML(event.id)}">Remove</button></div></div>
     <h3>${escapeHTML(event.name)}</h3><p>${escapeHTML(event.customer_name)}</p>
     <div class="event-card-footer"><span>⌖ ${escapeHTML(event.location)}</span><span>${shortDate(event.starts_on)}${event.ends_on !== event.starts_on ? ` – ${shortDate(event.ends_on)}` : ""}</span></div>
   </article>`;
@@ -251,17 +326,17 @@ function eventCard(event) {
 
 function renderDocuments() {
   $("#content").innerHTML = `<section class="panel">
-    <div class="panel-header"><div><div class="panel-title">Your documents</div><div class="panel-subtitle">Create quotes and invoices, then download their UBL XML</div></div><div class="section-tools"><input class="search-box" placeholder="⌕  Search documents..." value="${escapeHTML(state.filter)}" oninput="setFilter(this.value)"></div></div>
+    <div class="panel-header"><div><div class="panel-title">Your documents</div><div class="panel-subtitle">Create quotes and invoices, then download their UBL XML</div></div><div class="section-tools"><input class="search-box" placeholder="⌕  Search documents..." value="${escapeHTML(state.filter)}" data-action="set-filter"></div></div>
     ${documentTable(state.documents.filter((doc) => `${doc.number} ${doc.customer_name} ${doc.kind}`.toLowerCase().includes(state.filter.toLowerCase())))}
   </section>
   <p class="doc-disclaimer"></p>`;
 }
 
 function documentTable(documents) {
-  if (!documents.length) return emptyState("No documents yet", "Create a quote or invoice for your next event.", "Create a quote", "openDocumentModal('quote')");
+  if (!documents.length) return emptyState("No documents yet", "Create a quote or invoice for your next event.", "Create a quote", "add-quote");
   return `<div class="table-wrap"><table><thead><tr><th>Document</th><th>Customer</th><th>Issue date</th><th>Due date</th><th>Total</th><th>Status</th><th></th></tr></thead><tbody>${documents.map((doc) => {
     const linkedEvent = state.events.find((event) => event.id === doc.event_id);
-    return `<tr><td><span class="doc-number">${escapeHTML(doc.number)}</span></td><td>${escapeHTML(doc.customer_name)}${linkedEvent ? `<span class="sku-label">Event: ${escapeHTML(linkedEvent.name)}</span>` : ""}</td><td>${shortDate(doc.issue_date)}</td><td>${doc.due_date ? shortDate(doc.due_date) : "—"}</td><td>${money(doc.gross_cents, doc.currency)}</td><td><span class="badge ${doc.kind}">${doc.kind === "quote" ? "Open quote" : "Invoice"}</span></td><td><div class="table-actions"><a class="button button-secondary button-small" href="/api/documents/${doc.id}/pdf" download>↓ PDF</a><a class="button button-secondary button-small" href="/api/documents/${doc.id}/ubl.xml" download>↓ XML</a><button type="button" class="delete-button" aria-label="Remove ${escapeHTML(doc.kind)} ${escapeHTML(doc.number)}" onclick="deleteDocument('${doc.id}')">Remove</button></div></td></tr>`;
+    return `<tr><td><span class="doc-number">${escapeHTML(doc.number)}</span></td><td>${escapeHTML(doc.customer_name)}${linkedEvent ? `<span class="sku-label">Event: ${escapeHTML(linkedEvent.name)}</span>` : ""}</td><td>${shortDate(doc.issue_date)}</td><td>${doc.due_date ? shortDate(doc.due_date) : "—"}</td><td>${money(doc.gross_cents, doc.currency)}</td><td><span class="badge ${doc.kind}">${doc.kind === "quote" ? "Open quote" : "Invoice"}</span></td><td><div class="table-actions"><a class="button button-secondary button-small" href="/api/documents/${escapeHTML(doc.id)}/pdf" download>↓ PDF</a><a class="button button-secondary button-small" href="/api/documents/${escapeHTML(doc.id)}/ubl.xml" download>↓ XML</a><button type="button" class="delete-button" aria-label="Remove ${escapeHTML(doc.kind)} ${escapeHTML(doc.number)}" data-action="delete-document" data-id="${escapeHTML(doc.id)}">Remove</button></div></td></tr>`;
   }).join("")}</tbody></table></div>`;
 }
 
@@ -330,15 +405,15 @@ async function renderPackingList() {
   const availableMaterials = materials.filter((material) => material.available_now > 0);
   $("#page-heading").innerHTML = "";
   $("#content").innerHTML = `
-    <div class="packing-heading"><button class="back-button" onclick="state.selectedEvent=null;renderPage()">←</button><div><h2>${escapeHTML(event.name)}</h2><p>${escapeHTML(event.customer_name)} · ${escapeHTML(event.location)} · ${shortDate(event.starts_on)} – ${shortDate(event.ends_on)}</p></div><button class="button button-primary" onclick="openInvoiceFromEvent('${event.id}')">Create invoice</button></div>
+    <div class="packing-heading"><button class="back-button" data-action="back-to-events">←</button><div><h2>${escapeHTML(event.name)}</h2><p>${escapeHTML(event.customer_name)} · ${escapeHTML(event.location)} · ${shortDate(event.starts_on)} – ${shortDate(event.ends_on)}</p></div><button class="button button-primary" data-action="invoice-from-event" data-event-id="${escapeHTML(event.id)}">Create invoice</button></div>
     <section class="panel"><div class="panel-header"><div><div class="panel-title">Packing list</div><div class="panel-subtitle">Equipment reserved for this event</div></div><span class="badge">${lines.reduce((sum, line) => sum + line.quantity, 0)} units</span></div>
-    ${availableMaterials.length ? `<form class="packing-tools" onsubmit="addPackingItem(event,'${event.id}')"><span>Availability for this event's dates</span><div class="section-tools"><select name="material_id" class="form-control" style="width:220px" required>${availableMaterials.map((item) => `<option value="${item.id}">${escapeHTML(item.name)} · ${item.available_now} available</option>`).join("")}</select><input name="quantity" class="form-control" type="number" value="1" min="1" style="width:70px" required><button class="button button-primary button-small">＋ Add item</button></div></form>` : ""}
-    ${lines.length ? `<div class="table-wrap"><table><thead><tr><th>Material</th><th>SKU</th><th>Quantity</th><th>Available outside event</th><th></th></tr></thead><tbody>${lines.map((line) => `<tr><td>${escapeHTML(line.material_name)}</td><td>${escapeHTML(line.sku)}</td><td>${line.quantity}</td><td>${line.available}</td><td><div class="table-actions"><button class="text-button" onclick="removePackingItem('${event.id}','${line.id}')">Remove</button></div></td></tr>`).join("")}</tbody></table></div>` : emptyState("Your packing list is empty", "Add equipment above to reserve it for this event.")}</section>`;
+    ${availableMaterials.length ? `<form class="packing-tools" data-action="add-packing-item" data-event-id="${escapeHTML(event.id)}"><span>Availability for this event's dates</span><div class="section-tools"><select name="material_id" class="form-control" style="width:220px" required>${availableMaterials.map((item) => `<option value="${escapeHTML(item.id)}">${escapeHTML(item.name)} · ${item.available_now} available</option>`).join("")}</select><input name="quantity" class="form-control" type="number" value="1" min="1" style="width:70px" required><button class="button button-primary button-small">＋ Add item</button></div></form>` : ""}
+    ${lines.length ? `<div class="table-wrap"><table><thead><tr><th>Material</th><th>SKU</th><th>Quantity</th><th>Available outside event</th><th></th></tr></thead><tbody>${lines.map((line) => `<tr><td>${escapeHTML(line.material_name)}</td><td>${escapeHTML(line.sku)}</td><td>${line.quantity}</td><td>${line.available}</td><td><div class="table-actions"><button class="text-button" data-action="remove-packing-item" data-event-id="${escapeHTML(event.id)}" data-line-id="${escapeHTML(line.id)}">Remove</button></div></td></tr>`).join("")}</tbody></table></div>` : emptyState("Your packing list is empty", "Add equipment above to reserve it for this event.")}</section>`;
 }
 
 async function addPackingItem(event, eventID) {
   event.preventDefault();
-  const form = new FormData(event.currentTarget);
+  const form = new FormData(event.target);
   try {
     await api(`/api/events/${eventID}/packing-list`, { method: "POST", body: JSON.stringify({ material_id: form.get("material_id"), quantity: Number(form.get("quantity")) }) });
     toast("Equipment added to packing list");
@@ -391,14 +466,14 @@ function setFilter(value) {
   });
 }
 
-function emptyState(title, message, action, onclick) {
-  return `<div class="empty-state"><strong>${title}</strong>${message}${action ? `<br><br><button class="button button-secondary button-small" onclick="${onclick}">＋ ${action}</button>` : ""}</div>`;
+function emptyState(title, message, action, actionName) {
+  return `<div class="empty-state"><strong>${escapeHTML(title)}</strong>${escapeHTML(message)}${action ? `<br><br><button class="button button-secondary button-small" data-action="${escapeHTML(actionName)}">＋ ${escapeHTML(action)}</button>` : ""}</div>`;
 }
 
 function openModal(title, subtitle, body, submitLabel, onSubmit) {
-  $("#modal-root").innerHTML = `<div class="modal-backdrop" onclick="if(event.target===this)closeModal()"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
-    <header class="modal-header"><div><h2 id="modal-title">${escapeHTML(title)}</h2><p>${escapeHTML(subtitle)}</p></div><button class="modal-close" onclick="closeModal()" aria-label="Close">×</button></header>
-    <form id="modal-form"><div class="modal-body">${body}</div><footer class="modal-footer"><button type="button" class="button button-secondary" onclick="closeModal()">Cancel</button><button class="button button-primary">${escapeHTML(submitLabel)}</button></footer></form></section></div>`;
+  $("#modal-root").innerHTML = `<div class="modal-backdrop" data-action="close-modal-backdrop"><section class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <header class="modal-header"><div><h2 id="modal-title">${escapeHTML(title)}</h2><p>${escapeHTML(subtitle)}</p></div><button type="button" class="modal-close" data-action="close-modal" aria-label="Close">×</button></header>
+    <form id="modal-form"><div class="modal-body">${body}</div><footer class="modal-footer"><button type="button" class="button button-secondary" data-action="close-modal">Cancel</button><button class="button button-primary">${escapeHTML(submitLabel)}</button></footer></form></section></div>`;
   $("#modal-form").addEventListener("submit", onSubmit);
   $(".modal-backdrop").addEventListener("keydown", (event) => { if (event.key === "Escape") closeModal(); });
   $(".modal-backdrop").tabIndex = -1;
@@ -406,15 +481,16 @@ function openModal(title, subtitle, body, submitLabel, onSubmit) {
 }
 
 function closeModal() { $("#modal-root").innerHTML = ""; }
-function field(label, name, type = "text", required = true, placeholder = "", full = false, value = "") {
-  return `<div class="field${full ? " full" : ""}"><label for="${name}">${label}</label><input id="${name}" name="${name}" class="form-control" type="${type}" ${required ? "required" : ""} placeholder="${placeholder}" value="${escapeHTML(value)}"></div>`;
+function field(label, name, type = "text", required = true, placeholder = "", full = false, value = "", minLength, maxLength) {
+  const lengthAttributes = `${minLength ? ` minlength="${minLength}"` : ""}${maxLength ? ` maxlength="${maxLength}"` : ""}`;
+  return `<div class="field${full ? " full" : ""}"><label for="${escapeHTML(name)}">${escapeHTML(label)}</label><input id="${escapeHTML(name)}" name="${escapeHTML(name)}" class="form-control" type="${escapeHTML(type)}" ${required ? "required" : ""}${lengthAttributes} placeholder="${escapeHTML(placeholder)}" value="${escapeHTML(value)}"></div>`;
 }
 
 function openMaterialModal() {
   openModal("Add a material", "Add a new item to your rental inventory.", `<div class="form-grid">
     ${field("Material name", "name", "text", true, "e.g. LED par light", true)}
     ${field("SKU", "sku", "text", true, "e.g. LGT-014")}
-    <div class="field"><label for="tag_id">Tag</label><select id="tag_id" name="tag_id" class="form-control"><option value="">No tag</option>${state.tags.map((tag) => `<option value="${tag.id}">${escapeHTML(tag.name)}</option>`).join("")}</select></div>
+    <div class="field"><label for="tag_id">Tag</label><select id="tag_id" name="tag_id" class="form-control"><option value="">No tag</option>${state.tags.map((tag) => `<option value="${escapeHTML(tag.id)}">${escapeHTML(tag.name)}</option>`).join("")}</select></div>
     ${field("Total quantity", "total_quantity", "number", true, "", false, "1")}
     ${field("Daily rate (€)", "daily_rate", "number", false, "", false, "0")}
   </div>`, "Add material", async (event) => {
@@ -449,7 +525,7 @@ function addDocumentLine(line = {}) {
   const container = $("#document-lines");
   const row = document.createElement("div");
   row.className = "line-editor";
-  row.innerHTML = `<div class="line-editor-head"><span>Line item</span><button type="button" class="remove-line" onclick="this.closest('.line-editor').remove()">Remove</button></div>
+  row.innerHTML = `<div class="line-editor-head"><span>Line item</span><button type="button" class="remove-line" data-action="remove-line">Remove</button></div>
     <div class="line-editor-grid"><input class="form-control line-description" placeholder="Description" value="${escapeHTML(line.description || "")}" required><input class="form-control line-quantity" type="number" min="1" value="${Number(line.quantity) || 1}" title="Quantity" required><input class="form-control line-price" type="number" min="0" step="0.01" value="${((Number(line.unit_cents) || 0) / 100).toFixed(2)}" title="Unit price" required><input class="form-control line-tax" type="number" min="0" max="100" step="0.01" value="${Number.isFinite(line.tax_rate_bps) ? line.tax_rate_bps / 100 : 19}" title="VAT %" required><select class="form-control line-tag" title="Tag"><option value="">No tag</option>${state.tags.map((tag) => `<option value="${escapeHTML(tag.name)}" ${tag.name === line.tag ? "selected" : ""}>${escapeHTML(tag.name)}</option>`).join("")}</select></div>`;
   container.append(row);
 }
@@ -466,7 +542,7 @@ function openDocumentModal(kind, options = {}) {
     ${field("Country code", "country_code", "text", true, "DE", false, "DE")}
     ${field("Currency", "currency", "text", true, "EUR", false, "EUR")}
     ${field("Due date", "due_date", "date", false)}
-  </div><div class="line-editor-head" style="margin-top:19px"><strong>Items</strong><button type="button" class="text-button" onclick="addDocumentLine()">＋ Add line</button></div><div id="document-lines"></div>`;
+  </div><div class="line-editor-head" style="margin-top:19px"><strong>Items</strong><button type="button" class="text-button" data-action="add-document-line">＋ Add line</button></div><div id="document-lines"></div>`;
   openModal(event ? `New ${kind} for ${event.name}` : `New ${kind}`, "Add customer details and at least one line item.", body, `Create ${kind}`, async (event) => {
     event.preventDefault();
     const form = event.currentTarget;
@@ -487,10 +563,53 @@ function openDocumentModal(kind, options = {}) {
   else addDocumentLine();
 }
 
-document.querySelectorAll(".nav-link, .brand").forEach((el) => el.addEventListener("click", (event) => {
-  event.preventDefault();
-  setPage(el.dataset.page);
-}));
+document.addEventListener("click", (event) => {
+  const pageLink = event.target.closest("[data-page]");
+  if (pageLink) {
+    if (pageLink instanceof HTMLAnchorElement) event.preventDefault();
+    setPage(pageLink.dataset.page);
+    return;
+  }
+
+  const target = event.target.closest("[data-action]");
+  if (!target) return;
+  const id = target.dataset.id;
+  switch (target.dataset.action) {
+    case "mark-notifications-read": markNotificationsRead(); break;
+    case "open-notification": openNotification(id); break;
+    case "retry": renderPage(); break;
+    case "add-user": openUserModal(); break;
+    case "edit-user": openUserModal(id); break;
+    case "add-tag": openTagModal(); break;
+    case "add-material": openMaterialModal(); break;
+    case "add-event": openEventModal(); break;
+    case "add-quote": openDocumentModal("quote"); break;
+    case "add-invoice": openDocumentModal("invoice"); break;
+    case "set-page": setPage(target.dataset.page); break;
+    case "material-tab": setMaterialTab(target.dataset.tab); break;
+    case "delete-material": deleteMaterial(id); break;
+    case "delete-tag": deleteTag(id); break;
+    case "delete-event": deleteEvent(id); break;
+    case "delete-document": deleteDocument(id); break;
+    case "open-packing-list": openPackingList(target.dataset.eventId); break;
+    case "invoice-from-event": openInvoiceFromEvent(target.dataset.eventId); break;
+    case "back-to-events": state.selectedEvent = null; renderPage(); break;
+    case "remove-packing-item": removePackingItem(target.dataset.eventId, target.dataset.lineId); break;
+    case "close-modal-backdrop":
+      if (event.target === target) closeModal();
+      break;
+    case "close-modal": closeModal(); break;
+    case "remove-line": target.closest(".line-editor").remove(); break;
+    case "add-document-line": addDocumentLine(); break;
+  }
+});
+document.addEventListener("input", (event) => {
+  if (event.target.matches('[data-action="set-filter"]')) setFilter(event.target.value);
+});
+document.addEventListener("submit", (event) => {
+  const form = event.target.closest('[data-action="add-packing-item"]');
+  if (form) addPackingItem(event, form.dataset.eventId);
+});
 $("#notification-button").addEventListener("click", toggleNotifications);
 document.addEventListener("click", (event) => {
   if (!event.target.closest(".notification-anchor") && !$("#notification-panel").hidden) {
@@ -499,6 +618,11 @@ document.addEventListener("click", (event) => {
   }
 });
 document.addEventListener("keydown", (event) => {
+  const packingTarget = event.target.matches?.('[data-action="open-packing-list"]') ? event.target : null;
+  if (packingTarget && (event.key === "Enter" || event.key === " ")) {
+    event.preventDefault();
+    openPackingList(packingTarget.dataset.eventId);
+  }
   if (event.key === "Escape" && !$("#notification-panel").hidden) {
     $("#notification-panel").hidden = true;
     $("#notification-button").setAttribute("aria-expanded", "false");
@@ -506,4 +630,66 @@ document.addEventListener("keydown", (event) => {
   }
 });
 $("#today-label").textContent = new Date().toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
-renderPage();
+$("#logout-button").addEventListener("click", signOut);
+$("#change-password-button").addEventListener("click", openPasswordModal);
+
+api("/api/auth/me").then((session) => {
+  const user = session.user;
+  if (user.must_change_password || (!user.totp_enabled && !user.passkey_enabled) || !user.mfa_verified) {
+    window.location.replace("/account-security.html");
+    return;
+  }
+  initializeWorkspace(user, session.csrf_token);
+  return renderPage();
+}).catch((error) => {
+  if (!window.location.pathname.endsWith("/login.html")) {
+    toast(error.message, true);
+  }
+});
+function closeAccountMenu(returnFocus = false) {
+  const button = $("#account-menu-button");
+  const menu = $("#account-menu");
+  if (!button || !menu || menu.hidden) return;
+  menu.hidden = true;
+  button.setAttribute("aria-expanded", "false");
+  if (returnFocus) button.focus();
+}
+
+function toggleAccountMenu() {
+  const button = $("#account-menu-button");
+  const menu = $("#account-menu");
+  if (!button || !menu) return;
+  const open = menu.hidden;
+  menu.hidden = !open;
+  button.setAttribute("aria-expanded", String(open));
+}
+$("#account-menu-button").addEventListener("click", toggleAccountMenu);
+$("#account-menu").addEventListener("click", (event) => {
+  if (event.target.closest(".account-menu-item")) closeAccountMenu();
+});
+
+document.addEventListener("click", (event) => {
+  if (!event.target.closest(".notification-anchor") && !$("#notification-panel").hidden) {
+    $("#notification-panel").hidden = true;
+    $("#notification-button").setAttribute("aria-expanded", "false");
+  }
+  if (!event.target.closest(".account-anchor")) {
+    closeAccountMenu();
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  const packingTarget = event.target.matches?.('[data-action="open-packing-list"]') ? event.target : null;
+  if (packingTarget && (event.key === "Enter" || event.key === " ")) {
+    event.preventDefault();
+    openPackingList(packingTarget.dataset.eventId);
+  }
+  if (event.key === "Escape") {
+    if (!$("#notification-panel").hidden) {
+      $("#notification-panel").hidden = true;
+      $("#notification-button").setAttribute("aria-expanded", "false");
+      $("#notification-button").focus();
+    }
+    closeAccountMenu(true);
+  }
+});

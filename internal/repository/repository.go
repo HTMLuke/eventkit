@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"time"
 
 	"eventkit/internal/domain"
 )
@@ -42,6 +43,35 @@ type DashboardRepository interface {
 	Dashboard(context.Context) (domain.Dashboard, error)
 }
 
+type UserRepository interface {
+	HasUsers(context.Context) (bool, error)
+	CreateInitialAdmin(context.Context, string, string) error
+	GetAuthUserByUsername(context.Context, string) (domain.User, string, error)
+	GetAuthUserByID(context.Context, string) (domain.User, string, error)
+	ListUsers(context.Context) ([]domain.User, error)
+	CreateUser(context.Context, string, string) (domain.User, error)
+	UpdateUser(context.Context, string, string, string) (domain.User, error)
+	ChangePassword(context.Context, string, string, string) error
+	SetPendingTOTP(context.Context, string, []byte) error
+	GetTOTPSecret(context.Context, string) ([]byte, error)
+	TOTPAttemptAllowed(context.Context, string) (bool, error)
+	RecordTOTPFailure(context.Context, string) error
+	CompleteTOTPEnrollment(context.Context, string, string, int64) error
+	VerifyTOTPSession(context.Context, string, string, int64) error
+	ListWebAuthnCredentials(context.Context, string) ([][]byte, error)
+	SaveWebAuthnCeremony(context.Context, string, string, string, []byte, time.Time) error
+	ConsumeWebAuthnCeremony(context.Context, string, string) (string, []byte, error)
+	CompleteWebAuthnRegistration(context.Context, string, string, []byte, []byte) error
+	CompleteWebAuthnLogin(context.Context, string, string, []byte, []byte) error
+	DisableTOTP(context.Context, string, string) error
+	DeleteWebAuthnCredential(context.Context, string, string, []byte) error
+	CreateSession(context.Context, string, string, string, time.Time) error
+	GetSession(context.Context, string) (domain.User, string, error)
+	DeleteSession(context.Context, string) error
+	DeleteSessionsForUser(context.Context, string) error
+	DeleteExpiredSessions(context.Context) error
+}
+
 type Store interface {
 	MaterialRepository
 	TagRepository
@@ -49,4 +79,5 @@ type Store interface {
 	PackingRepository
 	DocumentRepository
 	DashboardRepository
+	UserRepository
 }

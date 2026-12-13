@@ -21,16 +21,43 @@
           <button class="nav-link" data-page="events"><span class="nav-icon">▣</span>Events &amp; packing</button>
           <button class="nav-link" data-page="documents"><span class="nav-icon">▤</span>Quotes &amp; invoices</button>
         </nav>
+
         <div class="sidebar-bottom">
           <div class="sidebar-note">
             <div class="note-icon">✦</div>
             <strong>Built for event days</strong>
             <p>Your inventory, events and paperwork — all in one place.</p>
           </div>
-          <div class="profile">
-            <div class="avatar">EK</div>
-            <div><strong>Eventkit demo</strong><span>Workspace admin</span></div>
-            <span class="more">···</span>
+
+          <div class="account-anchor">
+            <div id="account-menu" class="account-menu" role="menu" aria-label="Account menu" hidden>
+              <button id="users-nav" class="account-menu-item" type="button" role="menuitem" data-page="users" hidden>
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                <span>User management</span>
+              </button>
+              <a class="account-menu-item" href="/account-security.html" role="menuitem">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
+                <span>Account security</span>
+              </a>
+              <button id="change-password-button" class="account-menu-item" type="button" role="menuitem">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
+                <span>Change password</span>
+              </button>
+              <div class="account-menu-divider" role="separator"></div>
+              <button id="logout-button" class="account-menu-item danger" type="button" role="menuitem">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9"/></svg>
+                <span>Sign out</span>
+              </button>
+            </div>
+
+            <button id="account-menu-button" class="profile-trigger" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="account-menu">
+              <div class="avatar">EK</div>
+              <div class="profile-meta">
+                <strong id="profile-username">Account</strong>
+                <span id="profile-role">User</span>
+              </div>
+              <svg class="profile-chevron" aria-hidden="true" viewBox="0 0 24 24"><path d="M18 15l-6-6-6 6"/></svg>
+            </button>
           </div>
         </div>
       </aside>
@@ -46,11 +73,11 @@
                 <span id="notification-dot" class="notification-dot" hidden></span>
               </button>
               <section id="notification-panel" class="notification-panel" aria-label="Notifications" hidden>
-                <header class="notification-header"><strong>Notifications</strong><button type="button" class="text-button" onclick="markNotificationsRead()">Mark all read</button></header>
+                <header class="notification-header"><strong>Notifications</strong><button type="button" class="text-button" data-action="mark-notifications-read">Mark all read</button></header>
                 <div id="notification-list" aria-live="polite"></div>
               </section>
             </div>
-            <div class="top-avatar">EK</div>
+            <span id="top-username" class="top-username"></span>
           </div>
         </header>
         <div class="page-content">
@@ -61,6 +88,7 @@
     </div>
     <div id="modal-root"></div>
     <div id="toast" class="toast" role="status"></div>
+    <script src="/shared.js" defer></script>
     <script src="/app.js" defer></script>
   </body>
 </html>
