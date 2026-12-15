@@ -47,6 +47,7 @@ type DashboardRepository interface {
 type UserRepository interface {
 	HasUsers(context.Context) (bool, error)
 	CreateInitialAdmin(context.Context, string, string) error
+	ResetInitialAdmin(context.Context, string, string) error
 	GetAuthUserByUsername(context.Context, string) (domain.User, string, error)
 	GetAuthUserByID(context.Context, string) (domain.User, string, error)
 	ListUsers(context.Context) ([]domain.User, error)
@@ -60,6 +61,8 @@ type UserRepository interface {
 	CompleteTOTPEnrollment(context.Context, string, string, int64) error
 	VerifyTOTPSession(context.Context, string, string, int64) error
 	ListWebAuthnCredentials(context.Context, string) ([][]byte, error)
+	ListWebAuthnCredentialLabels(context.Context, string) (map[string]string, error)
+	RenameWebAuthnCredential(context.Context, string, []byte, string) error
 	SaveWebAuthnCeremony(context.Context, string, string, string, []byte, time.Time) error
 	ConsumeWebAuthnCeremony(context.Context, string, string) (string, []byte, error)
 	CompleteWebAuthnRegistration(context.Context, string, string, []byte, []byte) error

@@ -54,6 +54,7 @@ type AuthSession struct {
 
 type AuthService interface {
 	EnsureInitialAdmin(context.Context, string, string) error
+	ResetInitialAdmin(context.Context, string, string) error
 	Login(context.Context, string, string) (AuthSession, error)
 	Authenticate(context.Context, string) (domain.User, string, error)
 	Logout(context.Context, string) error
@@ -68,6 +69,7 @@ type AuthService interface {
 	BeginPasskeyLogin(context.Context, string, string) (*protocol.CredentialAssertion, error)
 	FinishPasskeyLogin(context.Context, string, string, *http.Request) error
 	Passkeys(context.Context, string) ([]Passkey, error)
+	RenamePasskey(context.Context, string, string, string, string) error
 	DisableTOTP(context.Context, string, string) error
 	DeletePasskey(context.Context, string, string, string) error
 }
@@ -153,6 +155,21 @@ func (s *authService) EnsureInitialAdmin(ctx context.Context, username, password
 		return fmt.Errorf("create initial admin: %w", err)
 	}
 	return s.repository.DeleteExpiredSessions(ctx)
+}
+
+func (s *authService) ResetInitialAdmin(ctx context.Context, username, password string) error {
+	username, err := normalizeUsername(username)
+	if err != nil {
+		return fmt.Errorf("configure initial admin username: %w", err)
+	}
+	if err := validatePassword(password); err != nil {
+		return fmt.Errorf("configure initial admin password: %w", err)
+	}
+	passwordHash, err := hashPassword(password)
+	if err != nil {
+		return fmt.Errorf("hash initial admin password: %w", err)
+	}
+	return s.repository.ResetInitialAdmin(ctx, username, passwordHash)
 }
 
 func (s *authService) Login(ctx context.Context, username, password string) (AuthSession, error) {
@@ -393,9 +410,17 @@ func (s *authService) Passkeys(ctx context.Context, userID string) ([]Passkey, e
 	if err != nil {
 		return nil, err
 	}
+	labels, err := s.repository.ListWebAuthnCredentialLabels(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	passkeys := make([]Passkey, 0, len(user.credentials))
 	for i, credential := range user.credentials {
 		id := base64.RawURLEncoding.EncodeToString(credential.ID)
+		if label := labels[string(credential.ID)]; label != "" {
+			passkeys = append(passkeys, Passkey{ID: id, Label: label})
+			continue
+		}
 		suffix := id
 		if len(suffix) > 8 {
 			suffix = suffix[len(suffix)-8:]
@@ -403,6 +428,21 @@ func (s *authService) Passkeys(ctx context.Context, userID string) ([]Passkey, e
 		passkeys = append(passkeys, Passkey{ID: id, Label: fmt.Sprintf("Passkey %d (%s)", i+1, suffix)})
 	}
 	return passkeys, nil
+}
+
+func (s *authService) RenamePasskey(ctx context.Context, userID, sessionToken, encodedID, label string) error {
+	if err := s.requireMFAVerifiedSession(ctx, userID, sessionToken); err != nil {
+		return err
+	}
+	credentialID, err := decodePasskeyID(encodedID)
+	if err != nil {
+		return err
+	}
+	label, err = normalizePasskeyLabel(label)
+	if err != nil {
+		return err
+	}
+	return s.repository.RenameWebAuthnCredential(ctx, userID, credentialID, label)
 }
 
 func (s *authService) DisableTOTP(ctx context.Context, userID, sessionToken string) error {
@@ -423,11 +463,27 @@ func (s *authService) DeletePasskey(ctx context.Context, userID, sessionToken, e
 	if err := s.requireMFAVerifiedSession(ctx, userID, sessionToken); err != nil {
 		return err
 	}
-	credentialID, err := base64.RawURLEncoding.DecodeString(encodedID)
-	if err != nil || len(credentialID) == 0 || base64.RawURLEncoding.EncodeToString(credentialID) != encodedID {
-		return domain.ErrInvalidInput
+	credentialID, err := decodePasskeyID(encodedID)
+	if err != nil {
+		return err
 	}
 	return s.repository.DeleteWebAuthnCredential(ctx, userID, tokenDigest(sessionToken), credentialID)
+}
+
+func decodePasskeyID(encodedID string) ([]byte, error) {
+	credentialID, err := base64.RawURLEncoding.DecodeString(encodedID)
+	if err != nil || len(credentialID) == 0 || base64.RawURLEncoding.EncodeToString(credentialID) != encodedID {
+		return nil, domain.ErrInvalidInput
+	}
+	return credentialID, nil
+}
+
+func normalizePasskeyLabel(label string) (string, error) {
+	label = strings.TrimSpace(label)
+	if !utf8.ValidString(label) || utf8.RuneCountInString(label) == 0 || utf8.RuneCountInString(label) > 64 {
+		return "", domain.ErrInvalidInput
+	}
+	return label, nil
 }
 
 func (s *authService) requireMFAVerifiedSession(ctx context.Context, userID, sessionToken string) error {

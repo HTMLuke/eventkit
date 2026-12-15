@@ -1,0 +1,2 @@
+ALTER TABLE webauthn_credentials
+    ADD COLUMN IF NOT EXISTS label TEXT NOT NULL DEFAULT '';

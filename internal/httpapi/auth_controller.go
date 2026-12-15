@@ -61,6 +61,7 @@ func (c *AuthController) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/auth/totp", c.disableTOTP)
 	mux.HandleFunc("GET /api/auth/passkeys", c.listPasskeys)
 	mux.HandleFunc("DELETE /api/auth/passkeys/{id}", c.deletePasskey)
+	mux.HandleFunc("PATCH /api/auth/passkeys/{id}", c.renamePasskey)
 	mux.HandleFunc("POST /api/auth/passkeys/register/begin", c.beginPasskeyRegistration)
 	mux.HandleFunc("POST /api/auth/passkeys/register/finish", c.finishPasskeyRegistration)
 	mux.HandleFunc("POST /api/auth/passkeys/login/begin", c.beginPasskeyLogin)
@@ -176,6 +177,26 @@ func (c *AuthController) deletePasskey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := c.service.DeletePasskey(r.Context(), currentUser(r).ID, cookie.Value, r.PathValue("id")); err != nil {
+		respond(c.logger, w, nil, err, http.StatusOK)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *AuthController) renamePasskey(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var input struct {
+		Label string `json:"label"`
+	}
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	cookie, err := r.Cookie(sessionCookieName)
+	if err != nil {
+		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "authentication required"})
+		return
+	}
+	if err := c.service.RenamePasskey(r.Context(), currentUser(r).ID, cookie.Value, r.PathValue("id"), input.Label); err != nil {
 		respond(c.logger, w, nil, err, http.StatusOK)
 		return
 	}
