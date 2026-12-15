@@ -20,6 +20,7 @@ import (
 type authTestService struct{}
 
 func (authTestService) EnsureInitialAdmin(context.Context, string, string) error { return nil }
+func (authTestService) ResetInitialAdmin(context.Context, string, string) error { return nil }
 func (authTestService) Login(context.Context, string, string) (service.AuthSession, error) {
 	return service.AuthSession{
 		User:  domain.User{ID: "test-id", Username: "admin", Role: "admin"},
@@ -75,6 +76,9 @@ func (authTestService) FinishPasskeyLogin(context.Context, string, string, *http
 }
 func (authTestService) Passkeys(context.Context, string) ([]service.Passkey, error) {
 	return []service.Passkey{}, nil
+}
+func (authTestService) RenamePasskey(context.Context, string, string, string, string) error {
+	return nil
 }
 func (authTestService) DisableTOTP(context.Context, string, string) error { return nil }
 func (authTestService) DeletePasskey(context.Context, string, string, string) error {
@@ -179,6 +183,27 @@ func TestSessionAuthProtectsAPIsAndAllowsLoginSite(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusOK {
 		t.Fatalf("recently verified passkey-list status = %d, want %d", response.Code, http.StatusOK)
+	}
+
+	request = httptest.NewRequest(http.MethodPatch, "/api/auth/passkeys/aWQ", strings.NewReader(`{"label":"phone"}`))
+	request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "stale-session"})
+	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "csrf-token"})
+	request.Header.Set(csrfHeaderName, "csrf-token")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden ||
+		!strings.Contains(response.Body.String(), "verify your second factor again") {
+		t.Fatalf("stale MFA passkey rename status = %d %q, want step-up challenge", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodPatch, "/api/auth/passkeys/aWQ", strings.NewReader(`{"label":"phone"}`))
+	request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "session-token"})
+	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "csrf-token"})
+	request.Header.Set(csrfHeaderName, "csrf-token")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusNoContent {
+		t.Fatalf("recently verified passkey rename status = %d, want %d: %s", response.Code, http.StatusNoContent, response.Body.String())
 	}
 
 	request = authenticatedRequest(http.MethodGet, "/api/private", false)

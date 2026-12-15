@@ -71,6 +71,44 @@ func TestPasswordAndUsernameValidation(t *testing.T) {
 	}
 }
 
+func TestResetInitialAdminRestoresBootstrapLoginAndClearsFactors(t *testing.T) {
+	repo := newAuthRepoStub()
+	auth, err := NewAuthService(repo, strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.EnsureInitialAdmin(context.Background(), "first.admin", "initial-admin-password"); err != nil {
+		t.Fatal(err)
+	}
+	user := repo.users["first.admin"]
+	user.MustChangePassword = false
+	user.TOTPEnabled = true
+	user.PasskeyEnabled = true
+	repo.users["first.admin"] = user
+	repo.totp[user.ID] = []byte("encrypted-totp")
+	repo.credentials[user.ID] = [][]byte{[]byte("encrypted-passkey")}
+	repo.credentialIDs[user.ID] = [][]byte{[]byte("passkey-id")}
+	repo.sessions["session-hash"] = authRepoSession{userID: user.ID, expires: time.Now().Add(time.Hour)}
+
+	if err := auth.ResetInitialAdmin(context.Background(), "FIRST.ADMIN", "reset-admin-password"); err != nil {
+		t.Fatal(err)
+	}
+	reset := repo.users["first.admin"]
+	if !reset.MustChangePassword || reset.TOTPEnabled || reset.PasskeyEnabled {
+		t.Fatalf("reset admin state = %+v, want password change and fresh factor setup", reset)
+	}
+	if len(repo.totp[user.ID]) != 0 || len(repo.credentials[user.ID]) != 0 || len(repo.credentialIDs[user.ID]) != 0 {
+		t.Fatal("reset admin retained TOTP or passkey credentials")
+	}
+	if len(repo.sessions) != 0 {
+		t.Fatal("reset admin retained active sessions")
+	}
+	matches, err := verifyPassword(repo.hashes[user.ID], "reset-admin-password")
+	if err != nil || !matches {
+		t.Fatalf("reset password verification = %v, error %v", matches, err)
+	}
+}
+
 func TestFirstLoginMustChangePasswordAndEnrollTOTP(t *testing.T) {
 	repo := &authRepoStub{
 		users: make(map[string]domain.User), hashes: make(map[string]string),
@@ -318,6 +356,41 @@ func TestPasskeyListingReturnsOnlyCredentialIdentifiers(t *testing.T) {
 	}
 }
 
+func TestPasskeyCanBeRenamed(t *testing.T) {
+	const userID = "123e4567-e89b-12d3-a456-426614174000"
+	const sessionToken = "verified-passkey-session"
+	repo := newAuthRepoStub()
+	repo.users["first.admin"] = domain.User{
+		ID: userID, Username: "first.admin", Role: "admin", PasskeyEnabled: true,
+	}
+	repo.sessions[tokenDigest(sessionToken)] = authRepoSession{
+		userID: userID, expires: time.Now().Add(time.Hour), mfaVerified: true, mfaVerifiedAt: time.Now(),
+	}
+	auth, err := NewAuthService(repo, strings.Repeat("a", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential := &webauthn.Credential{ID: []byte("passkey-id"), PublicKey: []byte("public-key")}
+	encrypted, err := auth.(*authService).encryptWebAuthnCredential(credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.credentials[userID] = [][]byte{encrypted}
+	repo.credentialIDs[userID] = [][]byte{credential.ID}
+
+	encodedID := base64.RawURLEncoding.EncodeToString(credential.ID)
+	if err := auth.RenamePasskey(context.Background(), userID, sessionToken, encodedID, "My Android phone"); err != nil {
+		t.Fatal(err)
+	}
+	passkeys, err := auth.Passkeys(context.Background(), userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(passkeys) != 1 || passkeys[0].Label != "My Android phone" {
+		t.Fatalf("passkeys = %+v, want renamed passkey", passkeys)
+	}
+}
+
 func TestPasswordHashRejectsExtremeParameters(t *testing.T) {
 	if _, err := verifyPassword("$argon2id$v=19$m=4294967295,t=3,p=2$c2FsdHNhbHQ$YWJjZGVmZ2hpamtsbW5vcA", "password"); err == nil {
 		t.Fatal("verifyPassword() error = nil for excessive memory cost")
@@ -381,6 +454,7 @@ type authRepoStub struct {
 	totp          map[string][]byte
 	credentials   map[string][][]byte
 	credentialIDs map[string][][]byte
+	credentialLabels map[string]map[string]string
 	ceremonies    map[string]authRepoCeremony
 	lastStep      map[string]int64
 	totpFailed    map[string]int
@@ -398,6 +472,7 @@ func newAuthRepoStub() *authRepoStub {
 		users: make(map[string]domain.User), hashes: make(map[string]string),
 		sessions: make(map[string]authRepoSession), totp: make(map[string][]byte),
 		credentials: make(map[string][][]byte), credentialIDs: make(map[string][][]byte),
+		credentialLabels: make(map[string]map[string]string),
 		ceremonies: make(map[string]authRepoCeremony),
 		lastStep:   make(map[string]int64), totpFailed: make(map[string]int),
 		totpBlocked: make(map[string]time.Time),
@@ -415,6 +490,28 @@ func (s *authRepoStub) CreateInitialAdmin(_ context.Context, username, hash stri
 	user := domain.User{ID: "123e4567-e89b-12d3-a456-426614174000", Username: username, Role: "admin", CreatedAt: time.Now()}
 	user.MustChangePassword = true
 	s.users[username], s.hashes[user.ID] = user, hash
+	return nil
+}
+
+func (s *authRepoStub) ResetInitialAdmin(_ context.Context, username, hash string) error {
+	user, exists := s.users[username]
+	if !exists || user.Role != "admin" {
+		return domain.ErrNotFound
+	}
+	user.MustChangePassword = true
+	user.TOTPEnabled = false
+	user.PasskeyEnabled = false
+	s.users[username] = user
+	s.hashes[user.ID] = hash
+	delete(s.totp, user.ID)
+	delete(s.credentials, user.ID)
+	delete(s.credentialIDs, user.ID)
+	delete(s.credentialLabels, user.ID)
+	for tokenHash, session := range s.sessions {
+		if session.userID == user.ID {
+			delete(s.sessions, tokenHash)
+		}
+	}
 	return nil
 }
 
@@ -527,6 +624,23 @@ func (s *authRepoStub) VerifyTOTPSession(_ context.Context, userID, tokenHash st
 
 func (s *authRepoStub) ListWebAuthnCredentials(_ context.Context, userID string) ([][]byte, error) {
 	return s.credentials[userID], nil
+}
+
+func (s *authRepoStub) ListWebAuthnCredentialLabels(_ context.Context, userID string) (map[string]string, error) {
+	return s.credentialLabels[userID], nil
+}
+
+func (s *authRepoStub) RenameWebAuthnCredential(_ context.Context, userID string, credentialID []byte, label string) error {
+	for _, id := range s.credentialIDs[userID] {
+		if string(id) == string(credentialID) {
+			if s.credentialLabels[userID] == nil {
+				s.credentialLabels[userID] = make(map[string]string)
+			}
+			s.credentialLabels[userID][string(credentialID)] = label
+			return nil
+		}
+	}
+	return domain.ErrNotFound
 }
 
 func (s *authRepoStub) SaveWebAuthnCeremony(_ context.Context, tokenHash, userID, kind string, data []byte, expires time.Time) error {

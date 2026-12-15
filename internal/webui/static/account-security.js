@@ -308,6 +308,13 @@ async function beginPasskeyRegistration(event) {
     const credential = await navigator.credentials.create({ publicKey: parseCreationOptions(options) });
     if (!credential) throw new Error("Passkey creation was cancelled.");
     await postPasskeyCredential("/api/auth/passkeys/register/finish", credential);
+    const label = window.prompt("Name this passkey", "My passkey");
+    if (label?.trim()) {
+      await api(`/api/auth/passkeys/${encodeURIComponent(credential.id)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ label })
+      });
+    }
     await loadSecurityState();
   } catch (error) {
     showError(error.message);
