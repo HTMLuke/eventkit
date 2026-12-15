@@ -115,6 +115,10 @@ func NewAuthService(repository repository.UserRepository, encryptionKey string, 
 	}
 	wa, err := webauthn.New(&webauthn.Config{
 		RPID: webAuthnConfig.RPID, RPOrigins: webAuthnConfig.RPOrigins, RPDisplayName: webAuthnConfig.RPName,
+		Timeouts: webauthn.TimeoutsConfig{
+			Login:        webauthn.TimeoutConfig{Enforce: true},
+			Registration: webauthn.TimeoutConfig{Enforce: true},
+		},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("configure WebAuthn: %w", err)

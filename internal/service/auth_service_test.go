@@ -181,8 +181,41 @@ func TestPasskeyRegistrationStoresSessionBoundChallenge(t *testing.T) {
 	if !exists || ceremony.userID != user.ID {
 		t.Fatalf("registration challenge was not bound to current user session: %+v", ceremony)
 	}
+	if !ceremony.expires.After(time.Now()) {
+		t.Fatalf("registration challenge expiry = %v, want a future time", ceremony.expires)
+	}
 	if _, exists := repo.ceremonies[session.Token+"|registration"]; exists {
 		t.Fatal("raw session token was used as ceremony storage key")
+	}
+}
+
+func TestPasskeyLoginChallengeHasServerExpiry(t *testing.T) {
+	const userID = "123e4567-e89b-12d3-a456-426614174000"
+	const sessionToken = "login-session-token"
+	repo := newAuthRepoStub()
+	repo.users["first.admin"] = domain.User{
+		ID: userID, Username: "first.admin", Role: "admin", PasskeyEnabled: true,
+	}
+	auth, err := NewAuthService(repo, strings.Repeat("c", 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	credential := &webauthn.Credential{ID: []byte("passkey-id"), PublicKey: []byte("public-key")}
+	encrypted, err := auth.(*authService).encryptWebAuthnCredential(credential)
+	if err != nil {
+		t.Fatal(err)
+	}
+	repo.credentials[userID] = [][]byte{encrypted}
+
+	if _, err := auth.BeginPasskeyLogin(context.Background(), userID, sessionToken); err != nil {
+		t.Fatal(err)
+	}
+	ceremony, exists := repo.ceremonies[tokenDigest(sessionToken)+"|login"]
+	if !exists || ceremony.userID != userID {
+		t.Fatalf("login challenge was not stored: %+v", ceremony)
+	}
+	if !ceremony.expires.After(time.Now()) {
+		t.Fatalf("login challenge expiry = %v, want a future time", ceremony.expires)
 	}
 }
 
