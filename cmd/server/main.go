@@ -24,10 +24,42 @@ func main() {
 		os.Exit(healthcheck())
 	}
 	logger := newLogger()
+	if len(os.Args) > 1 && os.Args[1] == "reset-initial-admin" {
+		if err := resetInitialAdmin(); err != nil {
+			logger.Error("reset initial admin", "error", err)
+			os.Exit(1)
+		}
+		logger.Info("initial admin login reset; second factors and sessions cleared")
+		return
+	}
 	if err := run(logger); err != nil {
 		logger.Error("server stopped", "error", err)
 		os.Exit(1)
 	}
+}
+
+func resetInitialAdmin() error {
+	username := os.Getenv("INITIAL_ADMIN_USERNAME")
+	password := os.Getenv("INITIAL_ADMIN_PASSWORD")
+	if username == "" || password == "" {
+		return errors.New("set INITIAL_ADMIN_USERNAME and INITIAL_ADMIN_PASSWORD before resetting the initial admin")
+	}
+	databaseURL, err := configuredDatabaseURL(os.Getenv("DATABASE_URL"), os.Getenv("POSTGRES_PASSWORD"))
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	store, err := postgres.New(ctx, databaseURL)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	auth, err := service.NewAuthService(store, os.Getenv("AUTH_ENCRYPTION_KEY"), webAuthnConfig())
+	if err != nil {
+		return err
+	}
+	return auth.ResetInitialAdmin(ctx, username, password)
 }
 
 func run(logger *slog.Logger) error {

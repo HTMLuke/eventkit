@@ -128,6 +128,8 @@ func mfaStepUpRequired(r *http.Request, user domain.User) bool {
 	factorManagement := r.Method == http.MethodGet && r.URL.Path == "/api/auth/passkeys"
 	factorManagement = factorManagement || (r.Method == http.MethodDelete &&
 		(r.URL.Path == "/api/auth/totp" || strings.HasPrefix(r.URL.Path, "/api/auth/passkeys/")))
+	factorManagement = factorManagement || (r.Method == http.MethodPatch &&
+		strings.HasPrefix(r.URL.Path, "/api/auth/passkeys/"))
 	factorManagement = factorManagement ||
 		(r.URL.Path == "/api/auth/totp/setup" && user.PasskeyEnabled && !user.TOTPEnabled) ||
 		((r.URL.Path == "/api/auth/passkeys/register/begin" ||
@@ -137,8 +139,9 @@ func mfaStepUpRequired(r *http.Request, user domain.User) bool {
 }
 
 func authRouteAllowed(r *http.Request, user domain.User) bool {
-	if r.Method == http.MethodDelete &&
-		(r.URL.Path == "/api/auth/totp" || strings.HasPrefix(r.URL.Path, "/api/auth/passkeys/")) {
+	if (r.Method == http.MethodDelete &&
+		(r.URL.Path == "/api/auth/totp" || strings.HasPrefix(r.URL.Path, "/api/auth/passkeys/"))) ||
+		(r.Method == http.MethodPatch && strings.HasPrefix(r.URL.Path, "/api/auth/passkeys/")) {
 		return (user.TOTPEnabled || user.PasskeyEnabled) && user.MFAVerified &&
 			user.MFAVerifiedRecently && !user.MustChangePassword
 	}

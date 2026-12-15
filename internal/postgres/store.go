@@ -746,6 +746,36 @@ func (s *Store) UpdateUser(ctx context.Context, id, username, passwordHash strin
 	return user, nil
 }
 
+func (s *Store) ResetInitialAdmin(ctx context.Context, username, passwordHash string) error {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback(ctx)
+
+	var userID string
+	err = tx.QueryRow(ctx, `
+		UPDATE users SET password_hash = $2, password_change_required = true,
+		                 totp_secret_encrypted = NULL, totp_enabled = false, totp_last_step = 0,
+		                 totp_failed_attempts = 0, totp_blocked_until = NULL,
+		                 passkey_enabled = false, updated_at = now()
+		WHERE username = $1 AND role = 'admin'
+		RETURNING id::text`, username, passwordHash).Scan(&userID)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrNotFound
+	}
+	if err != nil {
+		return mapUserWriteError(err)
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM webauthn_credentials WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE user_id = $1`, userID); err != nil {
+		return err
+	}
+	return tx.Commit(ctx)
+}
+
 func (s *Store) ChangePassword(ctx context.Context, userID, passwordHash, keepTokenHash string) error {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
@@ -921,6 +951,40 @@ func (s *Store) ListWebAuthnCredentials(ctx context.Context, userID string) ([][
 		credentials = append(credentials, encrypted)
 	}
 	return credentials, rows.Err()
+}
+
+func (s *Store) ListWebAuthnCredentialLabels(ctx context.Context, userID string) (map[string]string, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT credential_id, label FROM webauthn_credentials
+		WHERE user_id = $1`, userID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	labels := make(map[string]string)
+	for rows.Next() {
+		var credentialID []byte
+		var label string
+		if err := rows.Scan(&credentialID, &label); err != nil {
+			return nil, err
+		}
+		labels[string(credentialID)] = label
+	}
+	return labels, rows.Err()
+}
+
+func (s *Store) RenameWebAuthnCredential(ctx context.Context, userID string, credentialID []byte, label string) error {
+	result, err := s.db.Exec(ctx, `
+		UPDATE webauthn_credentials SET label = $3
+		WHERE user_id = $1 AND credential_id = $2`,
+		userID, credentialID, label)
+	if err != nil {
+		return err
+	}
+	if result.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
 }
 
 func (s *Store) SaveWebAuthnCeremony(ctx context.Context, tokenHash, userID, kind string, sessionData []byte, expiresAt time.Time) error {
