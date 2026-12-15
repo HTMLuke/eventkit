@@ -308,18 +308,44 @@ async function beginPasskeyRegistration(event) {
     const credential = await navigator.credentials.create({ publicKey: parseCreationOptions(options) });
     if (!credential) throw new Error("Passkey creation was cancelled.");
     await postPasskeyCredential("/api/auth/passkeys/register/finish", credential);
-    const label = window.prompt("Name this passkey", "My passkey");
-    if (label?.trim()) {
-      await api(`/api/auth/passkeys/${encodeURIComponent(credential.id)}`, {
-        method: "PATCH",
-        body: JSON.stringify({ label })
-      });
-    }
-    await loadSecurityState();
+    renderPasskeyNaming(credential.id);
   } catch (error) {
     showError(error.message);
     button.disabled = false;
   }
+}
+
+function renderPasskeyNaming(credentialID) {
+  title.textContent = "Name your passkey";
+  description.textContent = "Give this passkey a name so you can recognize it later.";
+  content.innerHTML = `
+    <form id="passkey-name-form" class="login-form">
+      <label class="field"><span>Passkey name</span><input class="form-control" name="label" type="text" maxlength="64" autocomplete="off" placeholder="e.g. Android phone" required></label>
+      <button class="button button-primary" type="submit">Save name</button>
+      <button id="skip-passkey-name" class="button button-secondary" type="button">Skip for now</button>
+    </form>`;
+  const form = content.querySelector("#passkey-name-form");
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const button = form.querySelector('[type="submit"]');
+    button.disabled = true;
+    showError("");
+    try {
+      const label = new FormData(form).get("label");
+      await api(`/api/auth/passkeys/${encodeURIComponent(credentialID)}`, {
+        method: "PATCH",
+        body: JSON.stringify({ label })
+      });
+      await loadSecurityState();
+    } catch (error) {
+      showError(error.message);
+      button.disabled = false;
+    }
+  });
+  content.querySelector("#skip-passkey-name").addEventListener("click", () => {
+    loadSecurityState().catch((error) => showError(error.message));
+  });
+  form.querySelector("input").focus();
 }
 
 function renderPasskeyChallenge() {

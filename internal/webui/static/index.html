@@ -9,7 +9,8 @@
   </head>
   <body>
     <div id="app-shell" class="app-shell" hidden>
-      <aside class="sidebar">
+      <aside id="main-sidebar" class="sidebar">
+        <button id="mobile-nav-close" class="mobile-nav-close" type="button" aria-label="Close navigation">×</button>
         <a class="brand" href="#" data-page="dashboard">
           <span class="brand-mark">e</span>
           <span>eventkit<span class="brand-period">.</span></span>
@@ -56,9 +57,13 @@
           </div>
         </div>
       </aside>
+      <div id="mobile-nav-backdrop" class="mobile-nav-backdrop" hidden></div>
 
       <main class="main-area">
         <header class="topbar">
+          <button id="mobile-nav-toggle" class="mobile-nav-toggle" type="button" aria-label="Open navigation" aria-expanded="false" aria-controls="main-sidebar">
+            <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 6h16M4 12h16M4 18h16"></path></svg>
+          </button>
           <div class="breadcrumb"><span>Workspace</span><span class="crumb-divider">/</span><strong id="breadcrumb-current">Overview</strong></div>
           <div class="top-actions">
             <span class="today-label" id="today-label"></span>

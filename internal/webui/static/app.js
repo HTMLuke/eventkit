@@ -41,6 +41,7 @@ function toast(message, error = false) {
 
 function setPage(page) {
   if (page === "users" && state.currentUser?.role !== "admin") return;
+  closeMobileNavigation();
   closeAccountMenu();
   state.page = page;
   state.selectedEvent = null;
@@ -656,8 +657,12 @@ document.addEventListener("keydown", (event) => {
 });
 $("#today-label").textContent = new Date().toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 $("#logout-button").addEventListener("click", signOut);
-$("#change-password-button").addEventListener("click", openPasswordModal);
+$("#change-password-button").addEventListener("click", () => {
+  closeMobileNavigation();
+  openPasswordModal();
+});
 $("#account-security-button").addEventListener("click", () => {
+  closeMobileNavigation();
   closeAccountMenu();
   window.EventkitSecurity.open("settings");
 });
@@ -702,8 +707,57 @@ function toggleAccountMenu() {
 }
 $("#account-menu-button").addEventListener("click", toggleAccountMenu);
 $("#account-menu").addEventListener("click", (event) => {
-  if (event.target.closest(".account-menu-item")) closeAccountMenu();
+  if (event.target.closest(".account-menu-item")) {
+    closeAccountMenu();
+    closeMobileNavigation();
+  }
 });
+
+const mobileNavigation = $("#main-sidebar");
+const mobileNavigationToggle = $("#mobile-nav-toggle");
+const mobileNavigationBackdrop = $("#mobile-nav-backdrop");
+
+function syncMobileNavigation() {
+  const isMobile = window.matchMedia("(max-width: 740px)").matches;
+  const isOpen = mobileNavigation.classList.contains("is-open");
+  mobileNavigation.inert = isMobile && !isOpen;
+  mobileNavigation.setAttribute("aria-hidden", String(isMobile && !isOpen));
+  if (!isMobile) {
+    mobileNavigation.classList.remove("is-open");
+    mobileNavigationBackdrop.hidden = true;
+    mobileNavigationToggle.setAttribute("aria-expanded", "false");
+  }
+}
+
+function closeMobileNavigation(returnFocus = false) {
+  if (!mobileNavigation) return;
+  mobileNavigation.classList.remove("is-open");
+  mobileNavigationBackdrop.hidden = true;
+  mobileNavigationToggle.setAttribute("aria-expanded", "false");
+  mobileNavigationToggle.setAttribute("aria-label", "Open navigation");
+  syncMobileNavigation();
+  if (returnFocus) mobileNavigationToggle.focus();
+}
+
+function toggleMobileNavigation() {
+  const isOpen = mobileNavigationToggle.getAttribute("aria-expanded") === "true";
+  if (isOpen) {
+    closeMobileNavigation(true);
+    return;
+  }
+  mobileNavigation.classList.add("is-open");
+  mobileNavigationBackdrop.hidden = false;
+  mobileNavigationToggle.setAttribute("aria-expanded", "true");
+  mobileNavigationToggle.setAttribute("aria-label", "Close navigation");
+  syncMobileNavigation();
+  $("#mobile-nav-close").focus();
+}
+
+mobileNavigationToggle.addEventListener("click", toggleMobileNavigation);
+$("#mobile-nav-close").addEventListener("click", () => closeMobileNavigation(true));
+mobileNavigationBackdrop.addEventListener("click", () => closeMobileNavigation(true));
+window.addEventListener("resize", syncMobileNavigation);
+syncMobileNavigation();
 
 document.addEventListener("click", (event) => {
   if (!event.target.closest(".notification-anchor") && !$("#notification-panel").hidden) {
@@ -722,6 +776,9 @@ document.addEventListener("keydown", (event) => {
     openPackingList(packingTarget.dataset.eventId);
   }
   if (event.key === "Escape") {
+    if (mobileNavigation.classList.contains("is-open")) {
+      closeMobileNavigation(true);
+    }
     if (!$("#notification-panel").hidden) {
       $("#notification-panel").hidden = true;
       $("#notification-button").setAttribute("aria-expanded", "false");

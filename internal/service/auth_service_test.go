@@ -448,17 +448,17 @@ type authRepoSession struct {
 }
 
 type authRepoStub struct {
-	users         map[string]domain.User
-	hashes        map[string]string
-	sessions      map[string]authRepoSession
-	totp          map[string][]byte
-	credentials   map[string][][]byte
-	credentialIDs map[string][][]byte
+	users            map[string]domain.User
+	hashes           map[string]string
+	sessions         map[string]authRepoSession
+	totp             map[string][]byte
+	credentials      map[string][][]byte
+	credentialIDs    map[string][][]byte
 	credentialLabels map[string]map[string]string
-	ceremonies    map[string]authRepoCeremony
-	lastStep      map[string]int64
-	totpFailed    map[string]int
-	totpBlocked   map[string]time.Time
+	ceremonies       map[string]authRepoCeremony
+	lastStep         map[string]int64
+	totpFailed       map[string]int
+	totpBlocked      map[string]time.Time
 }
 
 type authRepoCeremony struct {
@@ -473,8 +473,8 @@ func newAuthRepoStub() *authRepoStub {
 		sessions: make(map[string]authRepoSession), totp: make(map[string][]byte),
 		credentials: make(map[string][][]byte), credentialIDs: make(map[string][][]byte),
 		credentialLabels: make(map[string]map[string]string),
-		ceremonies: make(map[string]authRepoCeremony),
-		lastStep:   make(map[string]int64), totpFailed: make(map[string]int),
+		ceremonies:       make(map[string]authRepoCeremony),
+		lastStep:         make(map[string]int64), totpFailed: make(map[string]int),
 		totpBlocked: make(map[string]time.Time),
 	}
 }

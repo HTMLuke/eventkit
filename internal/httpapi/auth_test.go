@@ -20,7 +20,7 @@ import (
 type authTestService struct{}
 
 func (authTestService) EnsureInitialAdmin(context.Context, string, string) error { return nil }
-func (authTestService) ResetInitialAdmin(context.Context, string, string) error { return nil }
+func (authTestService) ResetInitialAdmin(context.Context, string, string) error  { return nil }
 func (authTestService) Login(context.Context, string, string) (service.AuthSession, error) {
 	return service.AuthSession{
 		User:  domain.User{ID: "test-id", Username: "admin", Role: "admin"},
