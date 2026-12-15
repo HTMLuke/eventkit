@@ -531,7 +531,7 @@ func (s *authService) FinishPasskeyRegistration(ctx context.Context, userID, ses
 	}
 	credential, err := s.webAuthn.FinishRegistration(user, state, request)
 	if err != nil {
-		return domain.ErrInvalidPasskey
+		return fmt.Errorf("%w: verify WebAuthn registration response: %v", domain.ErrInvalidPasskey, err)
 	}
 	encrypted, err := s.encryptWebAuthnCredential(credential)
 	if err != nil {
@@ -634,14 +634,17 @@ func (s *authService) consumeWebAuthnCeremony(ctx context.Context, userID, sessi
 	}
 	storedUserID, serialized, err := s.repository.ConsumeWebAuthnCeremony(ctx, tokenDigest(sessionToken), kind)
 	if err != nil {
-		return webauthn.SessionData{}, err
+		return webauthn.SessionData{}, fmt.Errorf("consume WebAuthn %s ceremony: %w", kind, err)
 	}
 	if storedUserID != userID {
-		return webauthn.SessionData{}, domain.ErrInvalidPasskey
+		return webauthn.SessionData{}, fmt.Errorf("%w: WebAuthn ceremony user mismatch", domain.ErrInvalidPasskey)
 	}
 	var state webauthn.SessionData
-	if err := json.Unmarshal(serialized, &state); err != nil || time.Now().After(state.Expires) {
-		return webauthn.SessionData{}, domain.ErrInvalidPasskey
+	if err := json.Unmarshal(serialized, &state); err != nil {
+		return webauthn.SessionData{}, fmt.Errorf("%w: decode WebAuthn ceremony: %v", domain.ErrInvalidPasskey, err)
+	}
+	if time.Now().After(state.Expires) {
+		return webauthn.SessionData{}, fmt.Errorf("%w: WebAuthn ceremony expired", domain.ErrInvalidPasskey)
 	}
 	return state, nil
 }

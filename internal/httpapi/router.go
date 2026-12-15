@@ -42,6 +42,9 @@ func respond(logger *slog.Logger, w http.ResponseWriter, result any, err error, 
 		return
 	}
 	if errors.Is(err, domain.ErrInvalidPasskey) {
+		if err != domain.ErrInvalidPasskey {
+			logger.Warn("passkey ceremony rejected", "error", err)
+		}
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid or expired passkey challenge"})
 		return
 	}

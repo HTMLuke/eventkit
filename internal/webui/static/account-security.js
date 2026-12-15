@@ -127,7 +127,7 @@ function renderMFAEnrollment() {
   content.innerHTML = `
     <div class="security-actions">
       <button id="choose-totp" class="button button-primary" type="button">Set up authenticator</button>
-      <button id="choose-passkey" class="button button-secondary" type="button">Set up passkey</button>
+      <button id="choose-passkey" class="button button-primary" type="button">Set up passkey</button>
     </div>
     <p class="security-help">Your password remains required at every login. You can add the other method later.</p>`;
   content.querySelector("#choose-totp").addEventListener("click", renderTOTPSetup);
