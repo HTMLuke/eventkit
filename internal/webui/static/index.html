@@ -8,7 +8,7 @@
     <link rel="stylesheet" href="/styles.css">
   </head>
   <body>
-    <div class="app-shell">
+    <div id="app-shell" class="app-shell" hidden>
       <aside class="sidebar">
         <a class="brand" href="#" data-page="dashboard">
           <span class="brand-mark">e</span>
@@ -23,11 +23,6 @@
         </nav>
 
         <div class="sidebar-bottom">
-          <div class="sidebar-note">
-            <div class="note-icon">✦</div>
-            <strong>Built for event days</strong>
-            <p>Your inventory, events and paperwork — all in one place.</p>
-          </div>
 
           <div class="account-anchor">
             <div id="account-menu" class="account-menu" role="menu" aria-label="Account menu" hidden>
@@ -35,10 +30,10 @@
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/></svg>
                 <span>User management</span>
               </button>
-              <a class="account-menu-item" href="/account-security.html" role="menuitem">
+              <button id="account-security-button" class="account-menu-item" type="button" role="menuitem">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
                 <span>Account security</span>
-              </a>
+              </button>
               <button id="change-password-button" class="account-menu-item" type="button" role="menuitem">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M21 2l-2 2m-7.61 7.61a5.5 5.5 0 1 1-7.778 7.778 5.5 5.5 0 0 1 7.777-7.777zm0 0L15.5 7.5m0 0l3 3L22 7l-3-3m-3.5 3.5L19 4"/></svg>
                 <span>Change password</span>
@@ -87,8 +82,10 @@
       </main>
     </div>
     <div id="modal-root"></div>
+    <div id="security-modal-root"></div>
     <div id="toast" class="toast" role="status"></div>
     <script src="/shared.js" defer></script>
+    <script src="/account-security.js" defer></script>
     <script src="/app.js" defer></script>
   </body>
 </html>

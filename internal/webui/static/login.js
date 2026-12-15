@@ -17,7 +17,7 @@ form.addEventListener("submit", async (event) => {
         password: formData.get("password")
       })
     });
-    window.location.replace("/account-security.html");
+    window.location.replace("/");
   } catch (error) {
     errorMessage.textContent = error.message;
     errorMessage.hidden = false;

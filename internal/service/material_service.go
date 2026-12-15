@@ -11,6 +11,7 @@ import (
 type MaterialService interface {
 	Materials(context.Context) ([]domain.Material, error)
 	CreateMaterial(context.Context, domain.Material) (domain.Material, error)
+	UpdateMaterial(context.Context, string, domain.Material) (domain.Material, error)
 	DeleteMaterial(context.Context, string) error
 }
 
@@ -27,6 +28,26 @@ func (s *materialService) Materials(ctx context.Context) ([]domain.Material, err
 }
 
 func (s *materialService) CreateMaterial(ctx context.Context, material domain.Material) (domain.Material, error) {
+	material, err := normalizeMaterial(material)
+	if err != nil {
+		return domain.Material{}, err
+	}
+	return s.repository.CreateMaterial(ctx, material)
+}
+
+func (s *materialService) UpdateMaterial(ctx context.Context, id string, material domain.Material) (domain.Material, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return domain.Material{}, domain.ErrInvalidInput
+	}
+	material, err := normalizeMaterial(material)
+	if err != nil {
+		return domain.Material{}, err
+	}
+	return s.repository.UpdateMaterial(ctx, id, material)
+}
+
+func normalizeMaterial(material domain.Material) (domain.Material, error) {
 	material.SKU = strings.TrimSpace(material.SKU)
 	material.Name = strings.TrimSpace(material.Name)
 	material.Category = strings.TrimSpace(material.Category)
@@ -34,7 +55,7 @@ func (s *materialService) CreateMaterial(ctx context.Context, material domain.Ma
 	if material.SKU == "" || material.Name == "" || material.TotalQuantity < 0 || material.DailyRateCents < 0 {
 		return domain.Material{}, domain.ErrInvalidInput
 	}
-	return s.repository.CreateMaterial(ctx, material)
+	return material, nil
 }
 
 func (s *materialService) DeleteMaterial(ctx context.Context, id string) error {

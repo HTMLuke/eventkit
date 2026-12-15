@@ -48,11 +48,13 @@ func sessionAuth(auth service.AuthService, logger *slog.Logger, next http.Handle
 			return
 		}
 		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			if r.URL.Path == "/account-security.html" {
+				http.Redirect(w, r, "/", http.StatusSeeOther)
+				return
+			}
 			if r.URL.Path != "/" && r.URL.Path != "/index.html" {
-				if r.URL.Path != "/account-security.html" && r.URL.Path != "/account-security.js" {
-					next.ServeHTTP(w, r)
-					return
-				}
+				next.ServeHTTP(w, r)
+				return
 			}
 			if r.Method != http.MethodGet && r.Method != http.MethodHead {
 				next.ServeHTTP(w, r)
@@ -60,9 +62,8 @@ func sessionAuth(auth service.AuthService, logger *slog.Logger, next http.Handle
 			}
 			w.Header().Set("Cache-Control", "no-store")
 			cookie, err := r.Cookie(sessionCookieName)
-			var user domain.User
 			if err == nil {
-				user, _, err = auth.Authenticate(r.Context(), cookie.Value)
+				_, _, err = auth.Authenticate(r.Context(), cookie.Value)
 			}
 			if errors.Is(err, domain.ErrUnauthorized) || err == http.ErrNoCookie {
 				http.Redirect(w, r, "/login.html", http.StatusSeeOther)
@@ -71,11 +72,6 @@ func sessionAuth(auth service.AuthService, logger *slog.Logger, next http.Handle
 			if err != nil {
 				logger.Error("authenticate workspace request", "error", err)
 				http.Error(w, "Internal server error", http.StatusInternalServerError)
-				return
-			}
-			if (r.URL.Path == "/" || r.URL.Path == "/index.html") &&
-				(user.MustChangePassword || (!user.TOTPEnabled && !user.PasskeyEnabled) || !user.MFAVerified) {
-				http.Redirect(w, r, "/account-security.html", http.StatusSeeOther)
 				return
 			}
 			next.ServeHTTP(w, r)
@@ -129,8 +125,9 @@ func sessionAuth(auth service.AuthService, logger *slog.Logger, next http.Handle
 }
 
 func mfaStepUpRequired(r *http.Request, user domain.User) bool {
-	factorManagement := r.Method == http.MethodDelete &&
-		(r.URL.Path == "/api/auth/totp" || strings.HasPrefix(r.URL.Path, "/api/auth/passkeys/"))
+	factorManagement := r.Method == http.MethodGet && r.URL.Path == "/api/auth/passkeys"
+	factorManagement = factorManagement || (r.Method == http.MethodDelete &&
+		(r.URL.Path == "/api/auth/totp" || strings.HasPrefix(r.URL.Path, "/api/auth/passkeys/")))
 	factorManagement = factorManagement ||
 		(r.URL.Path == "/api/auth/totp/setup" && user.PasskeyEnabled && !user.TOTPEnabled) ||
 		((r.URL.Path == "/api/auth/passkeys/register/begin" ||
@@ -148,6 +145,9 @@ func authRouteAllowed(r *http.Request, user domain.User) bool {
 	switch r.URL.Path {
 	case "/api/auth/me", "/api/auth/logout":
 		return true
+	case "/api/auth/passkeys":
+		return r.Method == http.MethodGet && (user.TOTPEnabled || user.PasskeyEnabled) &&
+			user.MFAVerified && user.MFAVerifiedRecently && !user.MustChangePassword
 	case "/api/auth/password":
 		return user.MFAVerified || user.MustChangePassword
 	case "/api/auth/totp/setup":

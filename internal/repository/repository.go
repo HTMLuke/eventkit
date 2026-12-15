@@ -10,6 +10,7 @@ import (
 type MaterialRepository interface {
 	ListMaterials(context.Context) ([]domain.Material, error)
 	CreateMaterial(context.Context, domain.Material) (domain.Material, error)
+	UpdateMaterial(context.Context, string, domain.Material) (domain.Material, error)
 	DeleteMaterial(context.Context, string) error
 }
 

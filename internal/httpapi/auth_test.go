@@ -37,6 +37,8 @@ func (authTestService) Authenticate(_ context.Context, token string) (domain.Use
 		user.MustChangePassword = true
 		user.TOTPEnabled = false
 		user.MFAVerified = false
+	} else if token == "stale-session" {
+		user.MFAVerifiedRecently = false
 	} else if token != "session-token" {
 		return domain.User{}, "", domain.ErrUnauthorized
 	}
@@ -117,16 +119,18 @@ func TestSessionAuthProtectsAPIsAndAllowsLoginSite(t *testing.T) {
 	request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "setup-session"})
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), "Secure your account") {
-		t.Fatalf("setup user security page response = %d, want 200", response.Code)
+	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/" {
+		t.Fatalf("legacy security page response = %d Location:%q, want redirect to workspace", response.Code, response.Header().Get("Location"))
 	}
 
 	request = httptest.NewRequest(http.MethodGet, "/", nil)
 	request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "setup-session"})
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusSeeOther || response.Header().Get("Location") != "/account-security.html" {
-		t.Fatalf("setup user workspace response = %d Location:%q, want security setup redirect", response.Code, response.Header().Get("Location"))
+	if response.Code != http.StatusOK ||
+		!strings.Contains(response.Body.String(), `id="security-modal-root"`) ||
+		!strings.Contains(response.Body.String(), `id="app-shell" class="app-shell" hidden`) {
+		t.Fatalf("setup user workspace response = %d, want hidden workspace shell and modal root", response.Code)
 	}
 
 	request = httptest.NewRequest(http.MethodGet, "/", nil)
@@ -156,6 +160,25 @@ func TestSessionAuthProtectsAPIsAndAllowsLoginSite(t *testing.T) {
 	handler.ServeHTTP(response, request)
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("pre-MFA API status = %d, want %d", response.Code, http.StatusForbidden)
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/api/auth/passkeys", nil)
+	request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "stale-session"})
+	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "csrf-token"})
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden ||
+		!strings.Contains(response.Body.String(), "verify your second factor again") {
+		t.Fatalf("stale MFA passkey-list response = %d %q, want step-up challenge", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodGet, "/api/auth/passkeys", nil)
+	request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "session-token"})
+	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "csrf-token"})
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("recently verified passkey-list status = %d, want %d", response.Code, http.StatusOK)
 	}
 
 	request = authenticatedRequest(http.MethodGet, "/api/private", false)
@@ -304,6 +327,9 @@ func TestAuthRouteGateRequiresPasswordAndMFASetup(t *testing.T) {
 	if !authRouteAllowed(httptest.NewRequest(http.MethodPost, "/api/auth/passkeys/register/begin", nil), passkeyUser) {
 		t.Fatal("a verified session was blocked from registering an additional passkey")
 	}
+	if !authRouteAllowed(httptest.NewRequest(http.MethodGet, "/api/auth/passkeys", nil), passkeyUser) {
+		t.Fatal("a recently verified session was blocked from viewing passkeys")
+	}
 	if !authRouteAllowed(httptest.NewRequest(http.MethodPost, "/api/auth/passkeys/login/begin", nil), passkeyUser) {
 		t.Fatal("passkey login challenge was blocked for an enrolled passkey user")
 	}
@@ -317,12 +343,14 @@ func TestAuthRouteGateRequiresPasswordAndMFASetup(t *testing.T) {
 	passkeyUser.MFAVerifiedRecently = false
 	if authRouteAllowed(httptest.NewRequest(http.MethodPost, "/api/auth/passkeys/register/begin", nil), passkeyUser) ||
 		authRouteAllowed(httptest.NewRequest(http.MethodDelete, "/api/auth/passkeys/aWQ", nil), passkeyUser) ||
-		authRouteAllowed(httptest.NewRequest(http.MethodDelete, "/api/auth/totp", nil), passkeyUser) {
+		authRouteAllowed(httptest.NewRequest(http.MethodDelete, "/api/auth/totp", nil), passkeyUser) ||
+		authRouteAllowed(httptest.NewRequest(http.MethodGet, "/api/auth/passkeys", nil), passkeyUser) {
 		t.Fatal("session with stale MFA verification was allowed to manage factors")
 	}
-	if !mfaStepUpRequired(httptest.NewRequest(http.MethodDelete, "/api/auth/totp", nil), passkeyUser) ||
+	if !mfaStepUpRequired(httptest.NewRequest(http.MethodGet, "/api/auth/passkeys", nil), passkeyUser) ||
+		!mfaStepUpRequired(httptest.NewRequest(http.MethodDelete, "/api/auth/totp", nil), passkeyUser) ||
 		mfaStepUpRequired(httptest.NewRequest(http.MethodPost, "/api/auth/totp/verify", nil), passkeyUser) {
-		t.Fatal("fresh-MFA step-up error was not limited to factor-management routes")
+		t.Fatal("fresh-MFA step-up error was not limited to security settings routes")
 	}
 }
 

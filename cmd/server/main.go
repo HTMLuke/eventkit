@@ -50,7 +50,7 @@ func run(logger *slog.Logger) error {
 	if err := auth.EnsureInitialAdmin(startupCtx, os.Getenv("INITIAL_ADMIN_USERNAME"), os.Getenv("INITIAL_ADMIN_PASSWORD")); err != nil {
 		return err
 	}
-	cookieSecure, err := strconv.ParseBool(env("AUTH_COOKIE_SECURE", "false"))
+	cookieSecure, err := strconv.ParseBool(env("AUTH_COOKIE_SECURE", "true"))
 	if err != nil {
 		return fmt.Errorf("parse AUTH_COOKIE_SECURE: %w", err)
 	}

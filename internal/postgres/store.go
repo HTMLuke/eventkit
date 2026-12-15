@@ -159,6 +159,28 @@ func (s *Store) CreateMaterial(ctx context.Context, item domain.Material) (domai
 	return item, nil
 }
 
+func (s *Store) UpdateMaterial(ctx context.Context, id string, item domain.Material) (domain.Material, error) {
+	err := s.db.QueryRow(ctx, `
+		UPDATE materials
+		SET sku = $2, name = $3, category = $4, tag_id = NULLIF($5, '')::uuid, total_quantity = $6, daily_rate_cents = $7
+		WHERE id = $1
+		RETURNING id::text, created_at`,
+		id, item.SKU, item.Name, item.Category, item.TagID, item.TotalQuantity, item.DailyRateCents,
+	).Scan(&item.ID, &item.CreatedAt)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.Material{}, domain.ErrNotFound
+		}
+		return domain.Material{}, fmt.Errorf("update material: %w", err)
+	}
+	if item.TagID != "" {
+		if err := s.db.QueryRow(ctx, `SELECT name FROM material_tags WHERE id = $1`, item.TagID).Scan(&item.Tag); err != nil {
+			return domain.Material{}, fmt.Errorf("load material tag: %w", err)
+		}
+	}
+	return item, nil
+}
+
 func (s *Store) DeleteMaterial(ctx context.Context, id string) error {
 	commandTag, err := s.db.Exec(ctx, `
 		DELETE FROM materials
@@ -509,7 +531,7 @@ func (s *Store) CreateDocument(ctx context.Context, input domain.DocumentInput) 
 		doc.NetCents += net
 		doc.TaxCents += tax
 		doc.Lines = append(doc.Lines, domain.DocumentLine{
-			Description: strings.TrimSpace(inputLine.Description), Quantity: inputLine.Quantity,
+			Description: strings.TrimSpace(inputLine.Description), Tag: strings.TrimSpace(inputLine.Tag), Quantity: inputLine.Quantity,
 			UnitCents: inputLine.UnitCents, TaxRateBPS: inputLine.TaxRateBPS, NetCents: net, TaxCents: tax,
 		})
 	}

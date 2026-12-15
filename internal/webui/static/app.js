@@ -263,7 +263,7 @@ function statCard(label, value, foot, icon, color) {
 
 function materialTable(items, actions = true) {
   return `<div class="table-wrap"><table><thead><tr><th>Material</th><th>Tag</th><th>In stock</th><th>Available now</th><th>Daily rate</th>${actions ? "<th></th>" : ""}</tr></thead><tbody>
-    ${items.map((item) => `<tr><td><div class="material-name"><span class="item-thumb">▦</span><span>${escapeHTML(item.name)}<span class="sku-label">${escapeHTML(item.sku)}</span></span></div></td><td>${escapeHTML(item.tag || "Untagged")}</td><td>${item.total_quantity}</td><td><span class="availability"><i class="stock-dot ${item.available_now < Math.max(1, item.total_quantity * .2) ? "low" : ""}"></i>${item.available_now} available</span></td><td>${money(item.daily_rate_cents)}</td>${actions ? `<td><div class="table-actions"><button type="button" class="delete-button" aria-label="Remove ${escapeHTML(item.name)}" data-action="delete-material" data-id="${escapeHTML(item.id)}">Remove</button></div></td>` : ""}</tr>`).join("")}
+    ${items.map((item) => `<tr><td><div class="material-name"><span class="item-thumb">▦</span><span>${escapeHTML(item.name)}<span class="sku-label">${escapeHTML(item.sku)}</span></span></div></td><td>${escapeHTML(item.tag || "Untagged")}</td><td>${item.total_quantity}</td><td><span class="availability"><i class="stock-dot ${item.available_now < Math.max(1, item.total_quantity * .2) ? "low" : ""}"></i>${item.available_now} available</span></td><td>${money(item.daily_rate_cents)}</td>${actions ? `<td><div class="table-actions"><button type="button" class="button button-secondary button-small" aria-label="Edit ${escapeHTML(item.name)}" data-action="edit-material" data-id="${escapeHTML(item.id)}">Edit</button><button type="button" class="delete-button" aria-label="Remove ${escapeHTML(item.name)}" data-action="delete-material" data-id="${escapeHTML(item.id)}">Remove</button></div></td>` : ""}</tr>`).join("")}
     </tbody></table></div>`;
 }
 
@@ -403,7 +403,7 @@ async function renderPackingList() {
     api(`/api/events/${event.id}/packing-list`), api(`/api/events/${event.id}/availability`)
   ]);
   const availableMaterials = materials.filter((material) => material.available_now > 0);
-  $("#page-heading").innerHTML = "";
+  $("#page-heading").textContent = "";
   $("#content").innerHTML = `
     <div class="packing-heading"><button class="back-button" data-action="back-to-events">←</button><div><h2>${escapeHTML(event.name)}</h2><p>${escapeHTML(event.customer_name)} · ${escapeHTML(event.location)} · ${shortDate(event.starts_on)} – ${shortDate(event.ends_on)}</p></div><button class="button button-primary" data-action="invoice-from-event" data-event-id="${escapeHTML(event.id)}">Create invoice</button></div>
     <section class="panel"><div class="panel-header"><div><div class="panel-title">Packing list</div><div class="panel-subtitle">Equipment reserved for this event</div></div><span class="badge">${lines.reduce((sum, line) => sum + line.quantity, 0)} units</span></div>
@@ -480,27 +480,51 @@ function openModal(title, subtitle, body, submitLabel, onSubmit) {
   $(".modal-backdrop").focus();
 }
 
-function closeModal() { $("#modal-root").innerHTML = ""; }
+function closeModal() { $("#modal-root").textContent = ""; }
 function field(label, name, type = "text", required = true, placeholder = "", full = false, value = "", minLength, maxLength) {
   const lengthAttributes = `${minLength ? ` minlength="${minLength}"` : ""}${maxLength ? ` maxlength="${maxLength}"` : ""}`;
   return `<div class="field${full ? " full" : ""}"><label for="${escapeHTML(name)}">${escapeHTML(label)}</label><input id="${escapeHTML(name)}" name="${escapeHTML(name)}" class="form-control" type="${escapeHTML(type)}" ${required ? "required" : ""}${lengthAttributes} placeholder="${escapeHTML(placeholder)}" value="${escapeHTML(value)}"></div>`;
 }
 
-function openMaterialModal() {
-  openModal("Add a material", "Add a new item to your rental inventory.", `<div class="form-grid">
-    ${field("Material name", "name", "text", true, "e.g. LED par light", true)}
-    ${field("SKU", "sku", "text", true, "e.g. LGT-014")}
-    <div class="field"><label for="tag_id">Tag</label><select id="tag_id" name="tag_id" class="form-control"><option value="">No tag</option>${state.tags.map((tag) => `<option value="${escapeHTML(tag.id)}">${escapeHTML(tag.name)}</option>`).join("")}</select></div>
-    ${field("Total quantity", "total_quantity", "number", true, "", false, "1")}
-    ${field("Daily rate (€)", "daily_rate", "number", false, "", false, "0")}
-  </div>`, "Add material", async (event) => {
-    event.preventDefault();
-    const data = Object.fromEntries(new FormData(event.currentTarget));
-    try {
-      await api("/api/materials", { method: "POST", body: JSON.stringify({ name: data.name, sku: data.sku, tag_id: data.tag_id, total_quantity: Number(data.total_quantity), daily_rate_cents: Math.round(Number(data.daily_rate || 0) * 100) }) });
-      closeModal(); toast("Material added"); await renderPage();
-    } catch (error) { toast(error.message, true); }
-  });
+function editMaterial(materialID) {
+  const material = state.materials.find((item) => item.id === materialID);
+  if (material) openMaterialModal(material);
+}
+
+function openMaterialModal(material = null) {
+  const isEdit = Boolean(material);
+  const dailyRateValue = isEdit ? String((material.daily_rate_cents || 0) / 100) : "0";
+  openModal(
+    isEdit ? "Edit material" : "Add a material",
+    isEdit ? "Update item details in your rental inventory." : "Add a new item to your rental inventory.",
+    `<div class="form-grid">
+    ${field("Material name", "name", "text", true, "e.g. LED par light", true, isEdit ? material.name : "")}
+    ${field("SKU", "sku", "text", true, "e.g. LGT-014", false, isEdit ? material.sku : "")}
+    <div class="field"><label for="tag_id">Tag</label><select id="tag_id" name="tag_id" class="form-control"><option value="">No tag</option>${state.tags.map((tag) => `<option value="${escapeHTML(tag.id)}"${isEdit && tag.id === material.tag_id ? " selected" : ""}>${escapeHTML(tag.name)}</option>`).join("")}</select></div>
+    ${field("Total quantity", "total_quantity", "number", true, "", false, isEdit ? String(material.total_quantity) : "1")}
+    ${field("Daily rate (€)", "daily_rate", "number", false, "", false, dailyRateValue)}
+  </div>`,
+    isEdit ? "Save changes" : "Add material",
+    async (event) => {
+      event.preventDefault();
+      const data = Object.fromEntries(new FormData(event.currentTarget));
+      try {
+        await api(isEdit ? `/api/materials/${material.id}` : "/api/materials", {
+          method: isEdit ? "PUT" : "POST",
+          body: JSON.stringify({
+            name: data.name,
+            sku: data.sku,
+            tag_id: data.tag_id,
+            total_quantity: Number(data.total_quantity),
+            daily_rate_cents: Math.round(Number(data.daily_rate || 0) * 100)
+          })
+        });
+        closeModal();
+        toast(isEdit ? "Material updated" : "Material added");
+        await renderPage();
+      } catch (error) { toast(error.message, true); }
+    }
+  );
 }
 
 function openEventModal() {
@@ -582,6 +606,7 @@ document.addEventListener("click", (event) => {
     case "edit-user": openUserModal(id); break;
     case "add-tag": openTagModal(); break;
     case "add-material": openMaterialModal(); break;
+    case "edit-material": editMaterial(id); break;
     case "add-event": openEventModal(); break;
     case "add-quote": openDocumentModal("quote"); break;
     case "add-invoice": openDocumentModal("invoice"); break;
@@ -632,14 +657,26 @@ document.addEventListener("keydown", (event) => {
 $("#today-label").textContent = new Date().toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short", year: "numeric" });
 $("#logout-button").addEventListener("click", signOut);
 $("#change-password-button").addEventListener("click", openPasswordModal);
+$("#account-security-button").addEventListener("click", () => {
+  closeAccountMenu();
+  window.EventkitSecurity.open("settings");
+});
 
 api("/api/auth/me").then((session) => {
   const user = session.user;
-  if (user.must_change_password || (!user.totp_enabled && !user.passkey_enabled) || !user.mfa_verified) {
-    window.location.replace("/account-security.html");
+  initializeWorkspace(user, session.csrf_token);
+  const mustChangePassword = user.MustChangePassword ?? user.must_change_password;
+  const hasSecondFactor = (user.TOTPEnabled ?? user.totp_enabled) || (user.PasskeyEnabled ?? user.passkey_enabled);
+  const mfaVerified = user.MFAVerified ?? user.mfa_verified;
+  if (mustChangePassword || !hasSecondFactor || !mfaVerified) {
+    window.EventkitSecurity.open("required", (verifiedUser, csrfToken) => {
+      initializeWorkspace(verifiedUser, csrfToken);
+      $("#app-shell").hidden = false;
+      return renderPage();
+    });
     return;
   }
-  initializeWorkspace(user, session.csrf_token);
+  $("#app-shell").hidden = false;
   return renderPage();
 }).catch((error) => {
   if (!window.location.pathname.endsWith("/login.html")) {

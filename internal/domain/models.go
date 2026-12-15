@@ -16,7 +16,7 @@ var (
 	ErrInvalidPasskey              = errors.New("invalid or expired passkey challenge")
 	ErrInvalidCurrentPassword      = errors.New("current password is incorrect")
 	ErrMFAFactorRequired           = errors.New("at least one second factor must remain enabled")
-	ErrMFAReauthenticationRequired = errors.New("verify your second factor again before changing security settings")
+	ErrMFAReauthenticationRequired = errors.New("verify your second factor again before viewing or changing security settings")
 )
 
 const MFAReauthenticationWindow = 5 * time.Minute

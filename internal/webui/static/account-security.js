@@ -1,19 +1,24 @@
-const title = document.querySelector("#security-title");
-const description = document.querySelector("#security-description");
-const content = document.querySelector("#security-content");
-const errorBox = document.querySelector("#security-error");
+let title;
+let description;
+let content;
+let errorBox;
+let closeButton;
+let securityMode = "settings";
+let requiredComplete = null;
+let canDismiss = false;
+let returnFocus = null;
+(() => {
 const { api: sharedAPI, escapeHTML, setCSRFToken } = window.Eventkit;
 let currentUser = null;
 let enrollment = null;
 let passkeys = [];
-let managingSecurity = false;
 
 const api = (url, options = {}) => sharedAPI(url, options, {
   onUnauthorized: () => window.location.replace("/login.html?expired=1")
 });
 
 function showError(message) {
-  if (message === "verify your second factor again before changing security settings") {
+  if (message === "verify your second factor again before viewing or changing security settings") {
     errorBox.textContent = "";
     errorBox.hidden = true;
     loadSecurityState().catch((error) => showError(error.message));
@@ -335,8 +340,7 @@ async function verifyPasskey(event) {
     const credential = await navigator.credentials.get({ publicKey: parseRequestOptions(options) });
     if (!credential) throw new Error("Passkey verification was cancelled.");
     await postPasskeyCredential("/api/auth/passkeys/login/finish", credential);
-    if (managingSecurity) await loadSecurityState();
-    else window.location.replace("/");
+    await loadSecurityState();
   } catch (error) {
     showError(error.message);
     button.disabled = false;
@@ -355,8 +359,7 @@ async function verifyTOTP(event) {
       method: "POST",
       body: JSON.stringify({ code: data.code })
     });
-    if (managingSecurity) await loadSecurityState();
-    else window.location.replace("/");
+    await loadSecurityState();
   } catch (error) {
     showError(error.message);
     button.disabled = false;
@@ -373,32 +376,81 @@ async function loadSecurityState() {
   const passkeyEnabled = currentUser.PasskeyEnabled ?? currentUser.passkey_enabled;
   const mfaVerified = currentUser.MFAVerified ?? currentUser.mfa_verified;
   const mfaVerifiedRecently = currentUser.MFAVerifiedRecently ?? currentUser.mfa_verified_recently;
-  managingSecurity = window.location.pathname === "/account-security.html" &&
-    !mustChangePassword && mfaVerified && (totpEnabled || passkeyEnabled);
   if (mustChangePassword) {
     renderPasswordChange();
   } else if (!totpEnabled && !passkeyEnabled) {
     renderMFAEnrollment();
-  } else if (!mfaVerified || (managingSecurity && !mfaVerifiedRecently)) {
+  } else if (!mfaVerified || (securityMode === "settings" && !mfaVerifiedRecently)) {
     renderMFAChallenge(mfaVerified);
-  } else if (window.location.pathname === "/account-security.html") {
+  } else if (securityMode === "settings") {
     passkeys = await api("/api/auth/passkeys");
     renderAccountFactors();
   } else {
-    window.location.replace("/");
+    const complete = requiredComplete;
+    requiredComplete = null;
+    closeSecurityModal(true);
+    if (complete) complete(currentUser, session.csrf_token);
+    return;
   }
+  content.querySelector("input, button")?.focus();
 }
 
-document.querySelector("#security-logout").addEventListener("click", async (event) => {
-  const button = event.currentTarget;
-  button.disabled = true;
-  try {
-    await api("/api/auth/logout", { method: "POST" });
-  } catch (error) {
-    showError(error.message);
-  } finally {
-    window.location.replace("/login.html");
-  }
-});
+function closeSecurityModal(force = false) {
+  if (!force && !canDismiss) return;
+  document.querySelector("#security-modal-root").replaceChildren();
+  if (returnFocus?.isConnected) returnFocus.focus();
+  returnFocus = null;
+  canDismiss = false;
+}
 
-loadSecurityState().catch((error) => showError(error.message));
+function openSecurityModal(mode, onComplete = null) {
+  securityMode = mode;
+  requiredComplete = onComplete;
+  canDismiss = mode === "settings";
+  returnFocus = mode === "settings" ? document.querySelector("#account-menu-button") : null;
+  const root = document.querySelector("#security-modal-root");
+  root.innerHTML = `<div class="modal-backdrop" id="security-backdrop">
+    <section class="modal security-modal" role="dialog" aria-modal="true" aria-labelledby="security-title" aria-describedby="security-description">
+      <header class="modal-header">
+        <div><h2 id="security-title"></h2><p id="security-description"></p></div>
+        <button id="security-close" class="modal-close" type="button" aria-label="Close account security">×</button>
+      </header>
+      <div class="modal-body">
+        <div id="security-content" class="security-content" aria-live="polite"></div>
+        <div id="security-error" class="login-error" role="alert" hidden></div>
+      </div>
+    </section>
+  </div>`;
+  title = root.querySelector("#security-title");
+  description = root.querySelector("#security-description");
+  content = root.querySelector("#security-content");
+  errorBox = root.querySelector("#security-error");
+  closeButton = root.querySelector("#security-close");
+  closeButton.hidden = !canDismiss;
+  closeButton.addEventListener("click", () => closeSecurityModal());
+  const backdrop = root.querySelector("#security-backdrop");
+  backdrop.tabIndex = -1;
+  backdrop.addEventListener("click", (event) => {
+    if (event.target === backdrop) closeSecurityModal();
+  });
+  root.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") {
+      closeSecurityModal();
+      return;
+    }
+    if (event.key !== "Tab") return;
+    const controls = [...root.querySelectorAll("button:not([hidden]):not(:disabled), input:not(:disabled)")];
+    if (!controls.length) return;
+    if (event.shiftKey && document.activeElement === controls[0]) {
+      event.preventDefault();
+      controls.at(-1).focus();
+    } else if (!event.shiftKey && document.activeElement === controls.at(-1)) {
+      event.preventDefault();
+      controls[0].focus();
+    }
+  });
+  loadSecurityState().catch((error) => showError(error.message));
+}
+
+window.EventkitSecurity = { open: openSecurityModal };
+})();
