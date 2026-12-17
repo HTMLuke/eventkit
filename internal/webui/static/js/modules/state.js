@@ -1,0 +1,71 @@
+const state = {
+  page: "dashboard",
+  events: [],
+  materials: [],
+  cases: [],
+  tags: [],
+  documents: [],
+  users: [],
+  currentUser: null,
+  selectedEvent: null,
+  selectedCase: null,
+  selectedCaseMaterialID: null,
+  filter: "",
+  tagFilter: "",
+  caseMaterialSearch: "",
+  eventMaterialSearch: "",
+  caseShowAssigned: document.cookie.split("; ").some((c) => c === "eventkit_case_show_assigned=true"),
+  materialTab: "materials",
+  readNotifications: new Set()
+};
+
+const titles = {
+  dashboard: ["Overview", "Here’s your event operation at a glance."],
+  materials: ["Materials", "Keep track of your rental inventory and availability."],
+  cases: ["Cases", "Manage transport and storage cases with 6-digit IDs."],
+  events: ["Events & packing", "Plan upcoming jobs and build the packing lists."],
+  documents: ["Quotes & invoices", "Create customer documents and export UBL XML."],
+  users: ["User management", "Create and update normal user accounts."]
+};
+
+const $ = (selector) => document.querySelector(selector);
+const { escapeHTML, setCSRFToken } = window.Eventkit;
+
+const money = (cents, currency = "EUR") => new Intl.NumberFormat(undefined, {
+  style: "currency", currency, maximumFractionDigits: 2
+}).format((cents || 0) / 100);
+
+const date = (value) => new Date(`${value}T12:00:00`);
+const shortDate = (value) => date(value).toLocaleDateString(undefined, { day: "2-digit", month: "short" });
+const monthDay = (value) => ({
+  day: date(value).toLocaleDateString(undefined, { day: "2-digit" }),
+  month: date(value).toLocaleDateString(undefined, { month: "short" })
+});
+
+const api = (url, options = {}) => window.Eventkit.api(url, options, {
+  onUnauthorized: () => window.location.replace("/login.html?expired=1")
+});
+
+function toast(message, error = false) {
+  const el = $("#toast");
+  el.textContent = message;
+  el.className = `toast show${error ? " error" : ""}`;
+  clearTimeout(toast.timer);
+  toast.timer = setTimeout(() => { el.className = "toast"; }, 2800);
+}
+
+async function loadCommon() {
+  const [materials, events, documents, tags, cases] = await Promise.all([
+    api("/api/materials"),
+    api("/api/events"),
+    api("/api/documents"),
+    api("/api/tags"),
+    api("/api/cases")
+  ]);
+  state.materials = materials;
+  state.events = events;
+  state.documents = documents;
+  state.tags = tags;
+  state.cases = cases;
+  updateNotifications();
+}

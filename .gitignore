@@ -33,7 +33,7 @@ go.work.sum
 
 # env file
 .env
-
+.VSCodeCounter/
 # Editor/IDE
 # .idea/
 # .vscode/

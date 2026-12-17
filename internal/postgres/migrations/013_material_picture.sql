@@ -1,0 +1,3 @@
+ALTER TABLE materials
+  ADD COLUMN IF NOT EXISTS picture_data BYTEA,
+  ADD COLUMN IF NOT EXISTS picture_mime TEXT NOT NULL DEFAULT '';

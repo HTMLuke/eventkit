@@ -1,7 +1,8 @@
-const state = { page: "dashboard", events: [], materials: [], tags: [], documents: [], users: [], currentUser: null, selectedEvent: null, filter: "", materialTab: "materials", readNotifications: new Set() };
+const state = { page: "dashboard", events: [], materials: [], cases: [], tags: [], documents: [], users: [], currentUser: null, selectedEvent: null, selectedCase: null, selectedCaseMaterialID: null, filter: "", tagFilter: "", caseMaterialSearch: "", eventMaterialSearch: "", caseShowAssigned: document.cookie.split("; ").some((c) => c === "eventkit_case_show_assigned=true"), materialTab: "materials", readNotifications: new Set() };
 const titles = {
   dashboard: ["Overview", "Here’s your event operation at a glance."],
   materials: ["Materials", "Keep track of your rental inventory and availability."],
+  cases: ["Cases", "Manage transport and storage cases with 6-digit IDs."],
   events: ["Events & packing", "Plan upcoming jobs and build the packing lists."],
   documents: ["Quotes & invoices", "Create customer documents and export UBL XML."],
   users: ["User management", "Create and update normal user accounts."]
@@ -54,13 +55,14 @@ function setPage(page) {
 }
 
 async function loadCommon() {
-  const [materials, events, documents, tags] = await Promise.all([
-    api("/api/materials"), api("/api/events"), api("/api/documents"), api("/api/tags")
+  const [materials, events, documents, tags, cases] = await Promise.all([
+    api("/api/materials"), api("/api/events"), api("/api/documents"), api("/api/tags"), api("/api/cases")
   ]);
   state.materials = materials;
   state.events = events;
   state.documents = documents;
   state.tags = tags;
+  state.cases = cases;
   updateNotifications();
 }
 
@@ -139,6 +141,7 @@ async function renderPage() {
     if (state.selectedEvent) return await renderPackingList();
     if (state.page === "dashboard") return await renderDashboard();
     if (state.page === "materials") return renderMaterials();
+    if (state.page === "cases") return state.selectedCase ? await renderCaseDetail() : renderCases();
     if (state.page === "events") return renderEvents();
     if (state.page === "documents") return renderDocuments();
     if (state.page === "users") {
@@ -154,6 +157,7 @@ function headingButtons() {
   if (state.page === "users") return `<button class="button button-primary" data-action="add-user">＋ Add user</button>`;
   if (state.page === "materials" && state.materialTab === "tags") return `<button class="button button-primary" data-action="add-tag">＋ Add tag</button>`;
   if (state.page === "materials") return `<button class="button button-primary" data-action="add-material">＋ Add material</button>`;
+  if (state.page === "cases") return `<button class="button button-primary" data-action="add-case">＋ New case</button>`;
   if (state.page === "events") return `<button class="button button-primary" data-action="add-event">＋ New event</button>`;
   if (state.page === "documents") return `<button class="button button-secondary" data-action="add-quote">＋ New quote</button><button class="button button-primary" data-action="add-invoice">＋ New invoice</button>`;
   return `<button class="button button-secondary" data-action="set-page" data-page="events">View calendar</button><button class="button button-primary" data-action="add-event">＋ New event</button>`;
@@ -263,8 +267,11 @@ function statCard(label, value, foot, icon, color) {
 }
 
 function materialTable(items, actions = true) {
-  return `<div class="table-wrap"><table><thead><tr><th>Material</th><th>Tag</th><th>In stock</th><th>Available now</th><th>Daily rate</th>${actions ? "<th></th>" : ""}</tr></thead><tbody>
-    ${items.map((item) => `<tr><td><div class="material-name"><span class="item-thumb">▦</span><span>${escapeHTML(item.name)}<span class="sku-label">${escapeHTML(item.sku)}</span></span></div></td><td>${escapeHTML(item.tag || "Untagged")}</td><td>${item.total_quantity}</td><td><span class="availability"><i class="stock-dot ${item.available_now < Math.max(1, item.total_quantity * .2) ? "low" : ""}"></i>${item.available_now} available</span></td><td>${money(item.daily_rate_cents)}</td>${actions ? `<td><div class="table-actions"><button type="button" class="button button-secondary button-small" aria-label="Edit ${escapeHTML(item.name)}" data-action="edit-material" data-id="${escapeHTML(item.id)}">Edit</button><button type="button" class="delete-button" aria-label="Remove ${escapeHTML(item.name)}" data-action="delete-material" data-id="${escapeHTML(item.id)}">Remove</button></div></td>` : ""}</tr>`).join("")}
+  const caseBadges = (cases) => (cases && cases.length)
+    ? cases.map((c) => `<span class="badge">#${escapeHTML(c.number)}${c.name ? ` · ${escapeHTML(c.name)}` : ""}</span>`).join(" ")
+    : `<span class="muted">Single storage</span>`;
+  return `<div class="table-wrap"><table><thead><tr><th>Material</th><th>Tag</th><th>Cases</th><th>In stock</th><th>Available now</th><th>Daily rate</th>${actions ? "<th></th>" : ""}</tr></thead><tbody>
+    ${items.map((item) => `<tr><td><div class="material-name"><span class="item-thumb">▦</span><span>${escapeHTML(item.name)}<span class="sku-label">${escapeHTML(item.sku)}</span></span></div></td><td>${escapeHTML(item.tag || "Untagged")}</td><td>${caseBadges(item.cases)}</td><td>${item.total_quantity}</td><td><span class="availability"><i class="stock-dot ${item.available_now < Math.max(1, item.total_quantity * .2) ? "low" : ""}"></i>${item.available_now} available</span></td><td>${money(item.daily_rate_cents)}</td>${actions ? `<td><div class="table-actions"><button type="button" class="button button-secondary button-small" aria-label="Edit ${escapeHTML(item.name)}" data-action="edit-material" data-id="${escapeHTML(item.id)}">Edit</button><button type="button" class="delete-button" aria-label="Remove ${escapeHTML(item.name)}" data-action="delete-material" data-id="${escapeHTML(item.id)}">Remove</button></div></td>` : ""}</tr>`).join("")}
     </tbody></table></div>`;
 }
 
@@ -278,10 +285,20 @@ function eventList(events) {
 
 function renderMaterials() {
   if (state.materialTab === "tags") return renderTags();
-  const rows = state.materials.filter((item) => `${item.name} ${item.sku} ${item.tag}`.toLowerCase().includes(state.filter.toLowerCase()));
+  let rows = state.materials.filter((item) => `${item.name} ${item.sku} ${item.tag}`.toLowerCase().includes(state.filter.toLowerCase()));
+  if (state.tagFilter === "__sort__") {
+    rows = [...rows].sort((a, b) => (a.tag || "Untagged").localeCompare(b.tag || "Untagged"));
+  } else if (state.tagFilter) {
+    rows = rows.filter((item) => (item.tag || "Untagged") === state.tagFilter);
+  }
+  const tagOptions = [
+    `<option value="">All tags</option>`,
+    `<option value="__sort__"${state.tagFilter === "__sort__" ? " selected" : ""}>Sort by tag (A–Z)</option>`,
+    ...state.tags.map((t) => `<option value="${escapeHTML(t.name)}"${state.tagFilter === t.name ? " selected" : ""}>Tag: ${escapeHTML(t.name)}</option>`)
+  ].join("");
   $("#content").innerHTML = `${materialTabs()}<section class="panel">
     <div class="panel-header"><div><div class="panel-title">All materials <span class="nav-count">(${state.materials.length})</span></div><div class="panel-subtitle">Stock and availability today</div></div>
-      <div class="section-tools"><input class="search-box" placeholder="⌕  Search materials..." value="${escapeHTML(state.filter)}" data-action="set-filter"></div>
+      <div class="section-tools"><select class="search-box" data-action="set-tag-filter" aria-label="Filter or sort by tag">${tagOptions}</select><input class="search-box" placeholder="⌕  Search materials..." value="${escapeHTML(state.filter)}" data-action="set-filter"></div>
     </div>${rows.length ? materialTable(rows) : emptyState("No matching materials", "Try another search or add an item.", "Add material", "add-material")}</section>`;
 }
 
@@ -307,6 +324,101 @@ function renderTags() {
     <div class="panel-header"><div><div class="panel-title">Material tags</div><div class="panel-subtitle">Organize equipment and group invoice lines</div></div></div>
     ${state.tags.length ? `<div class="table-wrap"><table><thead><tr><th>Tag</th><th>Materials</th><th></th></tr></thead><tbody>${state.tags.map((tag) => `<tr><td>${escapeHTML(tag.name)}</td><td>${counts.get(tag.id) || 0}</td><td><div class="table-actions"><button type="button" class="delete-button" aria-label="Remove ${escapeHTML(tag.name)} tag" data-action="delete-tag" data-id="${escapeHTML(tag.id)}">Remove</button></div></td></tr>`).join("")}</tbody></table></div>` : emptyState("No tags yet", "Add tags such as Lighting or Sound to organize materials.", "Add tag", "add-tag")}
   </section>`;
+}
+
+function renderCases() {
+  $("#content").innerHTML = `<section class="panel">
+    <div class="panel-header"><div><div class="panel-title">Cases</div><div class="panel-subtitle">${state.cases.length} case${state.cases.length === 1 ? "" : "s"} · click a case to manage its materials</div></div></div>
+    ${state.cases.length ? `<div class="table-wrap"><table><thead><tr><th>Case #</th><th>Name</th><th></th></tr></thead><tbody>${state.cases.map((c) => `<tr style="cursor:pointer" data-action="open-case" data-id="${escapeHTML(c.id)}"><td><strong>#${escapeHTML(c.number)}</strong></td><td>${c.name ? escapeHTML(c.name) : `<span class="muted">Unnamed</span>`}</td><td><div class="table-actions"><button type="button" class="button button-secondary button-small" data-action="edit-case" data-id="${escapeHTML(c.id)}">Rename</button><button type="button" class="delete-button" aria-label="Remove case ${escapeHTML(c.number)}" data-action="delete-case" data-id="${escapeHTML(c.id)}">Remove</button></div></td></tr>`).join("")}</tbody></table></div>` : emptyState("No cases yet", "Create a case to get a randomly generated 6-digit ID.", "New case", "add-case")}
+  </section>`;
+}
+
+async function renderCaseDetail() {
+  const c = state.selectedCase;
+  const items = await api(`/api/cases/${c.id}/materials`);
+  $("#page-heading").textContent = "";
+  $("#content").innerHTML = `<section class="panel">
+    <div class="panel-header">
+      <div>
+        <div class="panel-title">Case #${escapeHTML(c.number)}${c.name ? ` · ${escapeHTML(c.name)}` : ""}</div>
+        <div class="panel-subtitle">${items.length} material${items.length === 1 ? "" : "s"} stored in this case</div>
+      </div>
+      <div class="section-tools">
+        <button type="button" class="button button-secondary" data-action="close-case">← Back to cases</button>
+      </div>
+    </div>
+    <div class="case-detail-grid">
+      <div class="case-panel-box">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+          <strong>Available materials</strong>
+        </div>
+        <input id="case-material-search" class="search-box" style="width:100%;margin-bottom:10px" placeholder="⌕  Search materials..." value="${escapeHTML(state.caseMaterialSearch)}">
+        <div id="case-material-picker" style="max-height:340px;overflow-y:auto;display:flex;flex-direction:column;gap:8px"></div>
+        <label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:13px;cursor:pointer">
+          <input id="case-show-assigned" type="checkbox"${state.caseShowAssigned ? " checked" : ""}>
+          <span>Show materials already in another case</span>
+        </label>
+      </div>
+      <div style="border:1px solid var(--border);border-radius:10px;padding:14px">
+        <strong style="display:block;margin-bottom:10px">In this case (${items.length})</strong>
+        ${items.length ? `<div class="table-wrap"><table><thead><tr><th>Material</th><th>Qty</th><th></th></tr></thead><tbody>${items.map((item) => `<tr style="cursor:pointer${state.selectedCaseMaterialID === item.material_id ? ";background:var(--surface-hover, rgba(0,0,0,0.04))" : ""}" data-action="select-case-material" data-material-id="${escapeHTML(item.material_id)}"><td>${escapeHTML(item.material_name)}</td><td>${item.quantity}</td><td><div class="table-actions"><button type="button" class="delete-button" data-action="remove-case-material" data-line-id="${escapeHTML(item.id)}">Remove</button></div></td></tr>`).join("")}</tbody></table></div>` : `<div style="padding:24px;text-align:center" class="muted">No materials in this case yet.</div>`}
+        ${renderSelectedCaseMaterialInfo()}
+      </div>
+    </div>
+  </section>`;
+
+  const renderPicker = () => {
+    const query = state.caseMaterialSearch.trim().toLowerCase();
+    const list = state.materials.filter((m) => {
+      const matches = !query || `${m.name} ${m.sku} ${m.tag || ""}`.toLowerCase().includes(query);
+      if (!matches) return false;
+      const unassigned = unassignedStock(m);
+      const otherCases = (m.cases || []).filter((existing) => existing.id !== c.id);
+      if (unassigned <= 0 && otherCases.length === 0) return false;
+      if (unassigned <= 0 && !state.caseShowAssigned && !query) return false;
+      return true;
+    });
+    const picker = $("#case-material-picker");
+    if (!list.length) {
+      picker.innerHTML = `<div class="muted" style="padding:16px;text-align:center">No matching materials.</div>`;
+      return;
+    }
+    picker.innerHTML = list.map((m) => {
+      const unassigned = unassignedStock(m);
+      const inThisCase = (m.cases || []).find((existing) => existing.id === c.id)?.quantity || 0;
+      const maxAdd = Math.max(0, m.total_quantity - inThisCase);
+      const otherCases = (m.cases || []).filter((existing) => existing.id !== c.id);
+      const badges = otherCases.map((other) => `<span class="badge">In #${escapeHTML(other.number)} (${other.quantity})</span>`).join(" ");
+      return `<div class="case-picker-row">
+        <div style="min-width:0;flex:1">
+          <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(m.name)}</div>
+          <div style="font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="muted">${escapeHTML(m.sku)} · ${unassigned} in single storage</span>${badges}</div>
+        </div>
+        <div class="case-picker-controls">
+          <input type="number" min="1" max="${maxAdd}" value="${maxAdd > 0 ? 1 : 0}" ${maxAdd <= 0 ? "disabled" : ""} data-qty-for="${escapeHTML(m.id)}" style="width:64px;padding:4px 6px">
+          <button type="button" class="button button-primary button-small" ${maxAdd <= 0 ? "disabled" : ""} data-action="quick-add-case-material" data-id="${escapeHTML(m.id)}">Add</button>
+        </div>
+      </div>`;
+    }).join("");
+    picker.querySelectorAll("[data-qty-for]").forEach((input) => {
+      input.addEventListener("input", () => {
+        const max = Number(input.max || 0);
+        if (Number(input.value) > max) input.value = max;
+        if (Number(input.value) < 1 && max >= 1) input.value = 1;
+      });
+    });
+  };
+
+  renderPicker();
+  $("#case-material-search").addEventListener("input", (event) => {
+    state.caseMaterialSearch = event.target.value;
+    renderPicker();
+  });
+  $("#case-show-assigned").addEventListener("change", (event) => {
+    state.caseShowAssigned = event.target.checked;
+    document.cookie = `eventkit_case_show_assigned=${state.caseShowAssigned ? "true" : "false"}; Path=/; Max-Age=31536000; SameSite=Strict`;
+    renderPicker();
+  });
 }
 
 function renderEvents() {
@@ -403,13 +515,61 @@ async function renderPackingList() {
   const [lines, materials] = await Promise.all([
     api(`/api/events/${event.id}/packing-list`), api(`/api/events/${event.id}/availability`)
   ]);
-  const availableMaterials = materials.filter((material) => material.available_now > 0);
+  const materialByID = new Map(state.materials.map((m) => [m.id, m]));
+  const caseBadgesFor = (materialID) => {
+    const m = materialByID.get(materialID);
+    if (!m) return `<span class="muted">Single storage</span>`;
+    const cases = (m.cases || []).map((c) => `<button type="button" class="badge case-link" aria-label="Open case #${escapeHTML(c.number)}${c.name ? `, ${escapeHTML(c.name)}` : ""}, ${escapeHTML(c.quantity)} units" data-action="goto-case" data-case-id="${escapeHTML(c.id)}">#${escapeHTML(c.number)}${c.name ? ` · ${escapeHTML(c.name)}` : ""} · (${escapeHTML(c.quantity)})</button>`);
+    cases.push(`<span class="muted">${unassignedStock(m)} in single storage</span>`);
+    return cases.join(" ");
+  };
   $("#page-heading").textContent = "";
   $("#content").innerHTML = `
     <div class="packing-heading"><button class="back-button" data-action="back-to-events">←</button><div><h2>${escapeHTML(event.name)}</h2><p>${escapeHTML(event.customer_name)} · ${escapeHTML(event.location)} · ${shortDate(event.starts_on)} – ${shortDate(event.ends_on)}</p></div><button class="button button-primary" data-action="invoice-from-event" data-event-id="${escapeHTML(event.id)}">Create invoice</button></div>
     <section class="panel"><div class="panel-header"><div><div class="panel-title">Packing list</div><div class="panel-subtitle">Equipment reserved for this event</div></div><span class="badge">${lines.reduce((sum, line) => sum + line.quantity, 0)} units</span></div>
-    ${availableMaterials.length ? `<form class="packing-tools" data-action="add-packing-item" data-event-id="${escapeHTML(event.id)}"><span>Availability for this event's dates</span><div class="section-tools"><select name="material_id" class="form-control" style="width:220px" required>${availableMaterials.map((item) => `<option value="${escapeHTML(item.id)}">${escapeHTML(item.name)} · ${item.available_now} available</option>`).join("")}</select><input name="quantity" class="form-control" type="number" value="1" min="1" style="width:70px" required><button class="button button-primary button-small">＋ Add item</button></div></form>` : ""}
-    ${lines.length ? `<div class="table-wrap"><table><thead><tr><th>Material</th><th>SKU</th><th>Quantity</th><th>Available outside event</th><th></th></tr></thead><tbody>${lines.map((line) => `<tr><td>${escapeHTML(line.material_name)}</td><td>${escapeHTML(line.sku)}</td><td>${line.quantity}</td><td>${line.available}</td><td><div class="table-actions"><button class="text-button" data-action="remove-packing-item" data-event-id="${escapeHTML(event.id)}" data-line-id="${escapeHTML(line.id)}">Remove</button></div></td></tr>`).join("")}</tbody></table></div>` : emptyState("Your packing list is empty", "Add equipment above to reserve it for this event.")}</section>`;
+    <div class="case-detail-grid">
+      <div class="case-panel-box">
+        <strong style="display:block;margin-bottom:10px">Add equipment</strong>
+        <input id="event-material-search" class="search-box" style="width:100%;margin-bottom:10px" aria-label="Search materials, SKUs, or cases" placeholder="⌕  Search materials, SKUs, or cases..." value="${escapeHTML(state.eventMaterialSearch)}">
+        <div id="event-material-picker" style="max-height:340px;overflow-y:auto;display:flex;flex-direction:column;gap:8px"></div>
+      </div>
+      <div class="case-panel-box">
+        <strong style="display:block;margin-bottom:10px">Reserved (${lines.length})</strong>
+        ${lines.length ? `<div class="table-wrap"><table><thead><tr><th>Material</th><th>Cases</th><th>Qty</th><th>Avail.</th><th></th></tr></thead><tbody>${lines.map((line) => `<tr><td>${escapeHTML(line.material_name)}<div class="sku-label">${escapeHTML(line.sku)}</div></td><td>${caseBadgesFor(line.material_id)}</td><td>${line.quantity}</td><td>${line.available}</td><td><div class="table-actions"><button class="text-button" data-action="remove-packing-item" data-event-id="${escapeHTML(event.id)}" data-line-id="${escapeHTML(line.id)}">Remove</button></div></td></tr>`).join("")}</tbody></table></div>` : emptyState("Your packing list is empty", "Add equipment from the left to reserve it for this event.")}
+      </div>
+    </div></section>`;
+
+  const renderPicker = () => {
+    const query = state.eventMaterialSearch.trim().toLowerCase();
+    const list = materials.filter((item) => {
+      if (item.available_now <= 0) return false;
+      const full = materialByID.get(item.id) || item;
+      const caseText = (full.cases || []).map((c) => `#${c.number} ${c.name || ""}`).join(" ");
+      const matches = !query || `${item.name} ${item.sku} ${full.tag || ""} ${caseText}`.toLowerCase().includes(query);
+      return matches;
+    });
+    const picker = $("#event-material-picker");
+    if (!list.length) {
+      picker.innerHTML = `<div class="muted" style="padding:16px;text-align:center">No matching available materials.</div>`;
+      return;
+    }
+    picker.innerHTML = list.map((item) => `<div class="case-picker-row">
+      <div style="min-width:0;flex:1">
+        <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(item.name)}</div>
+        <div style="font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="muted">${escapeHTML(item.sku)} · ${item.available_now} available</span></div>
+      </div>
+      <div class="case-picker-controls">
+        <input type="number" min="1" max="${item.available_now}" value="1" data-event-qty-for="${escapeHTML(item.id)}" style="width:64px;padding:4px 6px">
+        <button type="button" class="button button-primary button-small" data-action="quick-add-packing-item" data-event-id="${escapeHTML(event.id)}" data-id="${escapeHTML(item.id)}">Add</button>
+      </div>
+    </div>`).join("");
+  };
+
+  renderPicker();
+  $("#event-material-search").addEventListener("input", (e) => {
+    state.eventMaterialSearch = e.target.value;
+    renderPicker();
+  });
 }
 
 async function addPackingItem(event, eventID) {
@@ -462,7 +622,7 @@ function setFilter(value) {
   const input = document.activeElement;
   const position = input?.selectionStart;
   renderPage().then(() => {
-    const next = $(".search-box");
+    const next = $('[data-action="set-filter"]');
     if (next) { next.focus(); next.setSelectionRange(position, position); }
   });
 }
@@ -606,6 +766,26 @@ document.addEventListener("click", (event) => {
     case "add-user": openUserModal(); break;
     case "edit-user": openUserModal(id); break;
     case "add-tag": openTagModal(); break;
+    case "add-case": openCaseModal(); break;
+    case "open-case": state.selectedCase = state.cases.find((c) => c.id === id) || null; renderPage(); break;
+    case "close-case": state.selectedCase = null; renderPage(); break;
+    case "add-case-material": openAddCaseMaterialModal(); break;
+    case "quick-add-case-material": quickAddCaseMaterial(id); break;
+    case "quick-add-packing-item": quickAddPackingItem(event.target.closest("[data-event-id]")?.dataset.eventId, id); break;
+    case "goto-case": {
+      const targetCase = state.cases.find((c) => c.id === event.target.closest("[data-case-id]")?.dataset.caseId);
+      if (targetCase) {
+        state.selectedEvent = null;
+        state.selectedCase = targetCase;
+        state.page = "cases";
+        document.querySelectorAll(".nav-link").forEach((n) => n.classList.toggle("active", n.dataset.page === "cases"));
+        renderPage();
+      }
+      break;
+    }
+    case "select-case-material": state.selectedCaseMaterialID = event.target.closest("[data-material-id]")?.dataset.materialId || null; renderPage(); break;
+    case "remove-case-material": removeCaseMaterial(event.target.closest("[data-line-id]")?.dataset.lineId); break;
+    case "edit-case": openCaseModal(state.cases.find((c) => c.id === id)); break;
     case "add-material": openMaterialModal(); break;
     case "edit-material": editMaterial(id); break;
     case "add-event": openEventModal(); break;
@@ -615,6 +795,7 @@ document.addEventListener("click", (event) => {
     case "material-tab": setMaterialTab(target.dataset.tab); break;
     case "delete-material": deleteMaterial(id); break;
     case "delete-tag": deleteTag(id); break;
+    case "delete-case": deleteCase(id); break;
     case "delete-event": deleteEvent(id); break;
     case "delete-document": deleteDocument(id); break;
     case "open-packing-list": openPackingList(target.dataset.eventId); break;
@@ -631,6 +812,7 @@ document.addEventListener("click", (event) => {
 });
 document.addEventListener("input", (event) => {
   if (event.target.matches('[data-action="set-filter"]')) setFilter(event.target.value);
+  if (event.target.matches('[data-action="set-tag-filter"]')) { state.tagFilter = event.target.value; renderPage(); }
 });
 document.addEventListener("submit", (event) => {
   const form = event.target.closest('[data-action="add-packing-item"]');
@@ -787,3 +969,241 @@ document.addEventListener("keydown", (event) => {
     closeAccountMenu(true);
   }
 });
+
+function openCaseModal(existing) {
+  openModal(
+    existing ? `Rename case ${existing.number}` : "New case",
+    existing ? "Update the optional name for this case." : "A unique 6-digit case number will be generated automatically.",
+    `<div class="form-grid">${field("Name (optional)", "name", "text", false, "e.g. FOH Rack, Cable Box A", true, existing ? existing.name : "")}</div>`,
+    existing ? "Save" : "Generate case",
+    async (event) => {
+      event.preventDefault();
+      const data = Object.fromEntries(new FormData(event.currentTarget));
+      try {
+        if (existing) {
+          await api(`/api/cases/${existing.id}`, { method: "PUT", body: JSON.stringify({ name: data.name }) });
+          toast("Case updated");
+        } else {
+          await api("/api/cases", { method: "POST", body: JSON.stringify({ name: data.name }) });
+          toast("Case created");
+        }
+        closeModal();
+        await loadCommon();
+        await renderPage();
+      } catch (error) {
+        toast(error.message, true);
+      }
+    }
+  );
+}
+
+async function deleteCase(id) {
+  await api(`/api/cases/${id}`, { method: "DELETE" });
+  await loadCommon();
+  await renderPage();
+}
+
+async function removeCaseMaterial(lineID) {
+  if (!state.selectedCase || !lineID) return;
+  try {
+    await api(`/api/cases/${state.selectedCase.id}/materials/${lineID}`, { method: "DELETE" });
+    toast("Material removed from case");
+    await loadCommon();
+    await renderPage();
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+
+function openAddCaseMaterialModal() {
+  const c = state.selectedCase;
+  if (!c) return;
+  const options = state.materials.map((m) => {
+    const loc = (m.cases && m.cases.length) ? `Case #${m.cases[0].number}` : "Single storage";
+    return `<option value="${escapeHTML(m.id)}">${escapeHTML(m.name)} (${escapeHTML(m.sku)}) — ${escapeHTML(loc)}</option>`;
+  }).join("");
+  openModal(
+    `Add material to Case #${c.number}`,
+    "Select a material from single storage or another case.",
+    `<div class="form-grid">
+      <div class="field full"><label>Material<select name="material_id" required>${options}</select></label></div>
+      ${field("Quantity", "quantity", "number", true, "1", false, "1")}
+    </div>`,
+    "Add to case",
+    async (event) => {
+      event.preventDefault();
+      const data = Object.fromEntries(new FormData(event.currentTarget));
+      const material = state.materials.find((m) => m.id === data.material_id);
+      const quantity = Number(data.quantity);
+      const otherCase = material?.cases?.find((existing) => existing.id !== c.id);
+      if (otherCase) {
+        openMoveCaseMaterialModal(material, otherCase, quantity);
+        return;
+      }
+      try {
+        await api(`/api/cases/${c.id}/materials`, { method: "POST", body: JSON.stringify({ material_id: data.material_id, quantity, move: false }) });
+        toast("Material added to case");
+        closeModal();
+        await loadCommon();
+        await renderPage();
+      } catch (error) {
+        toast(error.message, true);
+      }
+    }
+  );
+}
+
+function openMoveCaseMaterialModal(material, fromCase, quantity) {
+  const target = state.selectedCase;
+  const fromLabel = `#${fromCase.number}${fromCase.name ? ` (${fromCase.name})` : ""}`;
+  const toLabel = `#${target.number}${target.name ? ` (${target.name})` : ""}`;
+  openModal(
+    "Move material?",
+    `${material.name} is currently in Case ${fromLabel}.`,
+    `<p style="margin:0">Do you want to move <strong>${escapeHTML(material.name)}</strong> from Case ${escapeHTML(fromLabel)} to Case ${escapeHTML(toLabel)}?</p>`,
+    "Move to this case",
+    async (event) => {
+      event.preventDefault();
+      try {
+        await api(`/api/cases/${target.id}/materials`, { method: "POST", body: JSON.stringify({ material_id: material.id, quantity, move: true }) });
+        toast(`Moved ${material.name} to Case #${target.number}`);
+        closeModal();
+        await loadCommon();
+        await renderPage();
+      } catch (error) {
+        toast(error.message, true);
+      }
+    }
+  );
+}
+
+function unassignedStock(material) {
+  const inCases = (material.cases || []).reduce((sum, c) => sum + (c.quantity || 0), 0);
+  return Math.max(0, material.total_quantity - inCases);
+}
+
+function renderSelectedCaseMaterialInfo() {
+  if (!state.selectedCaseMaterialID) return "";
+  const m = state.materials.find((item) => item.id === state.selectedCaseMaterialID);
+  if (!m) return "";
+  return `<div style="margin-top:14px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--surface-subtle, rgba(0,0,0,0.02))">
+    <div style="font-weight:600;margin-bottom:4px">${escapeHTML(m.name)}</div>
+    <div class="case-material-info-grid">
+      <span><span class="muted">SKU:</span> ${escapeHTML(m.sku)}</span>
+      <span><span class="muted">Tag:</span> ${escapeHTML(m.tag || "Untagged")}</span>
+      <span><span class="muted">Available now:</span> ${m.available_now} / ${m.total_quantity}</span>
+      <span><span class="muted">Single storage:</span> ${unassignedStock(m)}</span>
+      <span><span class="muted">Daily rate:</span> ${money(m.daily_rate_cents)}</span>
+    </div>
+  </div>`;
+}
+
+async function quickAddCaseMaterial(materialID) {
+  const c = state.selectedCase;
+  if (!c || !materialID) return;
+  const material = state.materials.find((m) => m.id === materialID);
+  if (!material) return;
+  const qtyInput = $(`[data-qty-for="${materialID}"]`);
+  const quantity = Math.max(1, Number(qtyInput?.value || 1));
+  const unassigned = unassignedStock(material);
+  if (quantity <= unassigned) {
+    try {
+      await api(`/api/cases/${c.id}/materials`, { method: "POST", body: JSON.stringify({ material_id: materialID, quantity, transfers: [] }) });
+      toast("Material added to case");
+      await loadCommon();
+      await renderPage();
+    } catch (error) {
+      toast(error.message, true);
+    }
+    return;
+  }
+  const needed = quantity - unassigned;
+  const otherCases = (material.cases || []).filter((existing) => existing.id !== c.id && existing.quantity > 0);
+  const maxTransferable = otherCases.reduce((sum, existing) => sum + existing.quantity, 0);
+  if (needed > maxTransferable) {
+    toast(`Only ${unassigned + maxTransferable} units available to add or transfer.`, true);
+    return;
+  }
+  openTransferCaseMaterialModal(material, quantity, unassigned, needed, otherCases);
+}
+
+function openTransferCaseMaterialModal(material, totalQuantity, unassigned, needed, otherCases) {
+  const target = state.selectedCase;
+  const rows = otherCases.map((src) => `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 0;border-bottom:1px solid var(--border)">
+      <div>
+        <strong>Case #${escapeHTML(src.number)}</strong>${src.name ? ` · ${escapeHTML(src.name)}` : ""}
+        <div class="muted" style="font-size:12px">${src.quantity} available in this case</div>
+      </div>
+      <input type="number" min="0" max="${Math.min(src.quantity, needed)}" value="0" data-transfer-case="${escapeHTML(src.id)}" data-case-avail="${src.quantity}" style="width:76px;padding:4px 6px">
+    </div>
+  `).join("");
+  openModal(
+    `Transfer ${material.name}`,
+    `Not enough in single storage (${unassigned} available, ${totalQuantity} requested).`,
+    `<div>
+      <p style="margin-top:0"><strong>${unassigned}</strong> will be taken from single storage. Select <strong>${needed}</strong> more from other case(s) to transfer to Case #${escapeHTML(target.number)}:</p>
+      ${rows}
+      <div id="transfer-remaining" class="muted" style="margin-top:10px;font-size:13px">Remaining to select: ${needed}</div>
+    </div>`,
+    "Transfer & add",
+    async (event) => {
+      event.preventDefault();
+      const transfers = [];
+      let sum = 0;
+      event.currentTarget.querySelectorAll("[data-transfer-case]").forEach((input) => {
+        const qty = Number(input.value || 0);
+        if (qty > 0) {
+          transfers.push({ case_id: input.dataset.transferCase, quantity: qty });
+          sum += qty;
+        }
+      });
+      if (sum !== needed) {
+        toast(`Please select exactly ${needed} unit(s) to transfer (currently ${sum}).`, true);
+        return;
+      }
+      try {
+        await api(`/api/cases/${target.id}/materials`, { method: "POST", body: JSON.stringify({ material_id: material.id, quantity: totalQuantity, transfers }) });
+        toast(`Added ${totalQuantity} × ${material.name} to Case #${target.number}`);
+        closeModal();
+        await loadCommon();
+        await renderPage();
+      } catch (error) {
+        toast(error.message, true);
+      }
+    }
+  );
+  const transferInputs = [...document.querySelectorAll("#modal-form [data-transfer-case]")];
+  const syncTransferLimits = (changed) => {
+    const othersSum = transferInputs.reduce((acc, el) => el === changed ? acc : acc + Math.max(0, Number(el.value || 0)), 0);
+    if (changed) {
+      const avail = Number(changed.dataset.caseAvail || 0);
+      const cap = Math.max(0, Math.min(avail, needed - othersSum));
+      if (Number(changed.value || 0) > cap) changed.value = cap;
+      if (Number(changed.value || 0) < 0) changed.value = 0;
+    }
+    const totalSelected = transferInputs.reduce((acc, el) => acc + Math.max(0, Number(el.value || 0)), 0);
+    transferInputs.forEach((el) => {
+      const avail = Number(el.dataset.caseAvail || 0);
+      const selfVal = Math.max(0, Number(el.value || 0));
+      el.max = Math.max(0, Math.min(avail, needed - (totalSelected - selfVal)));
+    });
+    const rem = $("#transfer-remaining");
+    if (rem) rem.textContent = `Remaining to select: ${Math.max(0, needed - totalSelected)}`;
+  };
+  transferInputs.forEach((el) => el.addEventListener("input", () => syncTransferLimits(el)));
+}
+
+async function quickAddPackingItem(eventID, materialID) {
+  if (!eventID || !materialID) return;
+  const qtyInput = $(`[data-event-qty-for="${materialID}"]`);
+  const quantity = Math.max(1, Number(qtyInput?.value || 1));
+  try {
+    await api(`/api/events/${eventID}/packing-list`, { method: "POST", body: JSON.stringify({ material_id: materialID, quantity }) });
+    toast("Equipment added to packing list");
+    await loadCommon();
+    await renderPackingList();
+  } catch (error) {
+    toast(error.message, true);
+  }
+}

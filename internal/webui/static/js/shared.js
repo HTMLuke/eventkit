@@ -7,7 +7,10 @@
 
   async function api(url, options = {}, handlers = {}) {
     const method = (options.method || "GET").toUpperCase();
-    const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+    const headers = {
+      ...(options.body instanceof FormData ? {} : { "Content-Type": "application/json" }),
+      ...(options.headers || {})
+    };
     const requestPath = new URL(url, window.location.href).pathname;
     if (!["GET", "HEAD", "OPTIONS"].includes(method) &&
         requestPath !== "/api/auth/login" && csrfToken) {

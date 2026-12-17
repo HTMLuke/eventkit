@@ -1,0 +1,238 @@
+async function renderPage() {
+  const [title, subtitle] = titles[state.page];
+  const headingTitle = state.page === "dashboard"
+    ? `Welcome back, ${escapeHTML(state.currentUser?.username || "")}`
+    : title;
+  $("#breadcrumb-current").textContent = state.selectedEvent ? "Packing list" : title;
+  $("#page-heading").innerHTML = state.selectedEvent ? "" : `
+    <div><h1>${headingTitle}</h1><p>${subtitle}</p></div>
+    <div class="heading-actions">${headingButtons()}</div>`;
+  try {
+    await loadCommon();
+    $("#nav-material-count").textContent = state.materials.length || "";
+    if (state.selectedEvent) return await renderPackingList();
+    if (state.page === "dashboard") return await renderDashboard();
+    if (state.page === "materials") return renderMaterials();
+    if (state.page === "cases") return state.selectedCase ? await renderCaseDetail() : renderCases();
+    if (state.page === "events") return renderEvents();
+    if (state.page === "documents") return renderDocuments();
+    if (state.page === "users") {
+      state.users = await api("/api/users");
+      return renderUsersPage();
+    }
+  } catch (error) {
+    $("#content").innerHTML = `<section class="panel empty-state"><strong>Couldn’t load your workspace</strong>${escapeHTML(error.message)}<br><br><button class="button button-secondary" data-action="retry">Try again</button></section>`;
+  }
+}
+
+function headingButtons() {
+  if (state.page === "users") return `<button class="button button-primary" data-action="add-user">＋ Add user</button>`;
+  if (state.page === "materials" && state.materialTab === "tags") return `<button class="button button-primary" data-action="add-tag">＋ Add tag</button>`;
+  if (state.page === "materials") return `<button class="button button-primary" data-action="add-material">＋ Add material</button>`;
+  if (state.page === "cases") return `<button class="button button-primary" data-action="add-case">＋ New case</button>`;
+  if (state.page === "events") return `<button class="button button-primary" data-action="add-event">＋ New event</button>`;
+  if (state.page === "documents") return `<button class="button button-secondary" data-action="add-quote">＋ New quote</button><button class="button button-primary" data-action="add-invoice">＋ New invoice</button>`;
+  return `<button class="button button-secondary" data-action="set-page" data-page="events">View calendar</button><button class="button button-primary" data-action="add-event">＋ New event</button>`;
+}
+
+document.addEventListener("click", (event) => {
+  const pageLink = event.target.closest("[data-page]");
+  if (pageLink) {
+    if (pageLink instanceof HTMLAnchorElement) event.preventDefault();
+    setPage(pageLink.dataset.page);
+    return;
+  }
+
+  if (!event.target.closest(".notification-anchor") && !$("#notification-panel").hidden) {
+    $("#notification-panel").hidden = true;
+    $("#notification-button").setAttribute("aria-expanded", "false");
+  }
+  if (!event.target.closest(".account-anchor")) {
+    closeAccountMenu();
+  }
+
+  const target = event.target.closest("[data-action]");
+  if (!target) return;
+  const id = target.dataset.id;
+
+  switch (target.dataset.action) {
+    case "preview-image":
+      if (target.dataset.src) {
+        openImageLightbox(target.dataset.src, target.dataset.alt || "");
+      }
+      break;
+    case "mark-notifications-read":
+      markNotificationsRead();
+      break;
+    case "open-notification":
+      openNotification(id);
+      break;
+    case "retry":
+      renderPage();
+      break;
+    case "add-user":
+      openUserModal();
+      break;
+    case "edit-user":
+      openUserModal(id);
+      break;
+    case "add-tag":
+      openTagModal();
+      break;
+    case "add-case":
+      openCaseModal();
+      break;
+    case "open-case":
+      state.selectedCase = state.cases.find((c) => c.id === id) || null;
+      renderPage();
+      break;
+    case "close-case":
+      state.selectedCase = null;
+      renderPage();
+      break;
+    case "add-case-material":
+      openAddCaseMaterialModal();
+      break;
+    case "quick-add-case-material":
+      quickAddCaseMaterial(id);
+      break;
+    case "quick-add-packing-item":
+      quickAddPackingItem(event.target.closest("[data-event-id]")?.dataset.eventId, id);
+      break;
+    case "goto-case": {
+      const targetCase = state.cases.find((c) => c.id === event.target.closest("[data-case-id]")?.dataset.caseId);
+      if (targetCase) {
+        state.selectedEvent = null;
+        state.selectedCase = targetCase;
+        state.page = "cases";
+        document.querySelectorAll(".nav-link").forEach((n) => n.classList.toggle("active", n.dataset.page === "cases"));
+        renderPage();
+      }
+      break;
+    }
+    case "select-case-material":
+      state.selectedCaseMaterialID = event.target.closest("[data-material-id]")?.dataset.materialId || null;
+      renderPage();
+      break;
+    case "remove-case-material":
+      removeCaseMaterial(event.target.closest("[data-line-id]")?.dataset.lineId);
+      break;
+    case "edit-case":
+      openCaseModal(state.cases.find((c) => c.id === id));
+      break;
+    case "add-material":
+      openMaterialModal();
+      break;
+    case "edit-material":
+      editMaterial(id);
+      break;
+    case "preview-material-picture":
+      previewMaterialPicture(id);
+      break;
+    case "preview-image": {
+      const btn = event.target.closest("[data-action]");
+      if (btn?.dataset.src) {
+        openModal(
+          btn.dataset.alt || "Material picture",
+          "",
+          `<div class="picture-lightbox"><img src="${escapeHTML(btn.dataset.src)}" alt="${escapeHTML(btn.dataset.alt || "Material picture")}"></div>`,
+          null,
+          null
+        );
+      }
+      break;
+    }
+    case "add-event":
+      openEventModal();
+      break;
+    case "add-quote":
+      openDocumentModal("quote");
+      break;
+    case "add-invoice":
+      openDocumentModal("invoice");
+      break;
+    case "set-page":
+      setPage(target.dataset.page);
+      break;
+    case "material-tab":
+      setMaterialTab(target.dataset.tab);
+      break;
+    case "delete-material":
+      deleteMaterial(id);
+      break;
+    case "delete-tag":
+      deleteTag(id);
+      break;
+    case "delete-case":
+      deleteCase(id);
+      break;
+    case "delete-event":
+      deleteEvent(id);
+      break;
+    case "delete-document":
+      deleteDocument(id);
+      break;
+    case "open-packing-list":
+      openPackingList(target.dataset.eventId);
+      break;
+    case "invoice-from-event":
+      openInvoiceFromEvent(target.dataset.eventId);
+      break;
+    case "back-to-events":
+      state.selectedEvent = null;
+      renderPage();
+      break;
+    case "remove-packing-item":
+      removePackingItem(target.dataset.eventId, target.dataset.lineId);
+      break;
+    case "close-modal-backdrop":
+      if (event.target === target) closeModal();
+      break;
+    case "close-modal":
+      closeModal();
+      break;
+    case "remove-line":
+      target.closest(".line-editor").remove();
+      break;
+    case "add-document-line":
+      addDocumentLine();
+      break;
+  }
+});
+
+document.addEventListener("input", (event) => {
+  if (event.target.matches('[data-action="set-filter"]')) setFilter(event.target.value);
+  if (event.target.matches('[data-action="set-tag-filter"]')) {
+    state.tagFilter = event.target.value;
+    renderPage();
+  }
+});
+
+document.addEventListener("submit", (event) => {
+  const form = event.target.closest('[data-action="add-packing-item"]');
+  if (form) addPackingItem(event, form.dataset.eventId);
+});
+
+document.addEventListener("keydown", (event) => {
+  const packingTarget = event.target.matches?.('[data-action="open-packing-list"]') ? event.target : null;
+  if (packingTarget && (event.key === "Enter" || event.key === " ")) {
+    event.preventDefault();
+    openPackingList(packingTarget.dataset.eventId);
+  }
+  if (event.key === "Escape") {
+    const lightbox = document.getElementById("image-lightbox");
+    if (lightbox) {
+      lightbox.remove();
+      return;
+    }
+    if (mobileNavigation?.classList.contains("is-open")) {
+      closeMobileNavigation(true);
+    }
+    if (!$("#notification-panel").hidden) {
+      $("#notification-panel").hidden = true;
+      $("#notification-button").setAttribute("aria-expanded", "false");
+      $("#notification-button").focus();
+    }
+    closeAccountMenu(true);
+  }
+});

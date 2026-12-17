@@ -12,12 +12,25 @@ type MaterialRepository interface {
 	CreateMaterial(context.Context, domain.Material) (domain.Material, error)
 	UpdateMaterial(context.Context, string, domain.Material) (domain.Material, error)
 	DeleteMaterial(context.Context, string) error
+	GetMaterialPicture(context.Context, string) ([]byte, string, error)
+	SetMaterialPicture(context.Context, string, []byte, string) error
+	DeleteMaterialPicture(context.Context, string) error
 }
 
 type TagRepository interface {
 	ListTags(context.Context) ([]domain.Tag, error)
 	CreateTag(context.Context, string) (domain.Tag, error)
 	DeleteTag(context.Context, string) error
+}
+
+type CaseRepository interface {
+	ListCases(context.Context) ([]domain.Case, error)
+	CreateCase(context.Context, string, string) (domain.Case, error)
+	UpdateCase(context.Context, string, string) (domain.Case, error)
+	DeleteCase(context.Context, string) error
+	ListCaseMaterials(context.Context, string) ([]domain.CaseMaterial, error)
+	AddCaseMaterial(context.Context, string, string, int, []domain.CaseTransferSource) (domain.CaseMaterial, error)
+	RemoveCaseMaterial(context.Context, string, string) error
 }
 
 type EventRepository interface {

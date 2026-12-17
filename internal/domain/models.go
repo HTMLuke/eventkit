@@ -31,6 +31,8 @@ type Material struct {
 	TotalQuantity  int       `json:"total_quantity"`
 	AvailableNow   int       `json:"available_now"`
 	DailyRateCents int64     `json:"daily_rate_cents"`
+	HasPicture     bool      `json:"has_picture"`
+	Cases          []Case    `json:"cases,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`
 }
 
@@ -59,6 +61,27 @@ type Tag struct {
 	ID        string    `json:"id"`
 	Name      string    `json:"name"`
 	CreatedAt time.Time `json:"created_at"`
+}
+
+type Case struct {
+	ID        string    `json:"id"`
+	Number    string    `json:"number"`
+	Name      string    `json:"name"`
+	Quantity  int       `json:"quantity,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type CaseTransferSource struct {
+	CaseID   string `json:"case_id"`
+	Quantity int    `json:"quantity"`
+}
+
+type CaseMaterial struct {
+	ID           string `json:"id"`
+	CaseID       string `json:"case_id"`
+	MaterialID   string `json:"material_id"`
+	MaterialName string `json:"material_name"`
+	Quantity     int    `json:"quantity"`
 }
 
 type DocumentLineInput struct {

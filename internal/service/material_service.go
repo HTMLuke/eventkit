@@ -13,6 +13,9 @@ type MaterialService interface {
 	CreateMaterial(context.Context, domain.Material) (domain.Material, error)
 	UpdateMaterial(context.Context, string, domain.Material) (domain.Material, error)
 	DeleteMaterial(context.Context, string) error
+	MaterialPicture(context.Context, string) ([]byte, string, error)
+	SetMaterialPicture(context.Context, string, []byte, string) error
+	DeleteMaterialPicture(context.Context, string) error
 }
 
 type materialService struct {
@@ -64,4 +67,34 @@ func (s *materialService) DeleteMaterial(ctx context.Context, id string) error {
 		return domain.ErrInvalidInput
 	}
 	return s.repository.DeleteMaterial(ctx, id)
+}
+
+func (s *materialService) MaterialPicture(ctx context.Context, id string) ([]byte, string, error) {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return nil, "", domain.ErrInvalidInput
+	}
+	return s.repository.GetMaterialPicture(ctx, id)
+}
+
+func (s *materialService) SetMaterialPicture(ctx context.Context, id string, data []byte, mime string) error {
+	id = strings.TrimSpace(id)
+	mime = strings.TrimSpace(strings.ToLower(mime))
+	if id == "" || len(data) == 0 || len(data) > 10<<20 {
+		return domain.ErrInvalidInput
+	}
+	switch mime {
+	case "image/jpeg", "image/png", "image/webp", "image/gif":
+	default:
+		return domain.ErrInvalidInput
+	}
+	return s.repository.SetMaterialPicture(ctx, id, data, mime)
+}
+
+func (s *materialService) DeleteMaterialPicture(ctx context.Context, id string) error {
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return domain.ErrInvalidInput
+	}
+	return s.repository.DeleteMaterialPicture(ctx, id)
 }

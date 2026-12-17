@@ -118,7 +118,7 @@ func (s *Store) ListMaterials(ctx context.Context) ([]domain.Material, error) {
 		           WHERE e.starts_on <= CURRENT_DATE AND e.ends_on >= CURRENT_DATE
 		             AND e.status = 'confirmed'
 		       ), 0))::int AS available_now,
-		       m.daily_rate_cents, m.created_at
+		       m.daily_rate_cents, (m.picture_data IS NOT NULL) AS has_picture, m.created_at
 		FROM materials m
 		LEFT JOIN material_tags t ON t.id = m.tag_id
 		LEFT JOIN packing_list_lines pl ON pl.material_id = m.id
@@ -132,12 +132,42 @@ func (s *Store) ListMaterials(ctx context.Context) ([]domain.Material, error) {
 	materials := make([]domain.Material, 0)
 	for rows.Next() {
 		var item domain.Material
-		if err := rows.Scan(&item.ID, &item.SKU, &item.Name, &item.Category, &item.TagID, &item.Tag, &item.TotalQuantity, &item.AvailableNow, &item.DailyRateCents, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.SKU, &item.Name, &item.Category, &item.TagID, &item.Tag, &item.TotalQuantity, &item.AvailableNow, &item.DailyRateCents, &item.HasPicture, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		materials = append(materials, item)
 	}
-	return materials, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	caseRows, err := s.db.Query(ctx, `
+		SELECT cm.material_id::text, c.id::text, c.number, c.name, cm.quantity, c.created_at
+		FROM case_materials cm
+		JOIN cases c ON c.id = cm.case_id
+		ORDER BY c.number
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer caseRows.Close()
+	casesByMaterial := make(map[string][]domain.Case)
+	for caseRows.Next() {
+		var materialID string
+		var c domain.Case
+		if err := caseRows.Scan(&materialID, &c.ID, &c.Number, &c.Name, &c.Quantity, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		casesByMaterial[materialID] = append(casesByMaterial[materialID], c)
+	}
+	if err := caseRows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range materials {
+		if list, ok := casesByMaterial[materials[i].ID]; ok {
+			materials[i].Cases = list
+		}
+	}
+	return materials, nil
 }
 
 func (s *Store) CreateMaterial(ctx context.Context, item domain.Material) (domain.Material, error) {
@@ -164,9 +194,9 @@ func (s *Store) UpdateMaterial(ctx context.Context, id string, item domain.Mater
 		UPDATE materials
 		SET sku = $2, name = $3, category = $4, tag_id = NULLIF($5, '')::uuid, total_quantity = $6, daily_rate_cents = $7
 		WHERE id = $1
-		RETURNING id::text, created_at`,
+		RETURNING id::text, created_at, (picture_data IS NOT NULL)`,
 		id, item.SKU, item.Name, item.Category, item.TagID, item.TotalQuantity, item.DailyRateCents,
-	).Scan(&item.ID, &item.CreatedAt)
+	).Scan(&item.ID, &item.CreatedAt, &item.HasPicture)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.Material{}, domain.ErrNotFound
@@ -232,6 +262,166 @@ func (s *Store) ListTags(ctx context.Context) ([]domain.Tag, error) {
 	return tags, rows.Err()
 }
 
+func (s *Store) ListCases(ctx context.Context) ([]domain.Case, error) {
+	rows, err := s.db.Query(ctx, `SELECT id::text, number, name, created_at FROM cases ORDER BY created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cases := make([]domain.Case, 0)
+	for rows.Next() {
+		var c domain.Case
+		if err := rows.Scan(&c.ID, &c.Number, &c.Name, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		cases = append(cases, c)
+	}
+	return cases, rows.Err()
+}
+
+func (s *Store) CreateCase(ctx context.Context, number, name string) (domain.Case, error) {
+	var c domain.Case
+	err := s.db.QueryRow(ctx,
+		`INSERT INTO cases (number, name) VALUES ($1, $2) ON CONFLICT (number) DO NOTHING RETURNING id::text, number, name, created_at`,
+		number, name,
+	).Scan(&c.ID, &c.Number, &c.Name, &c.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Case{}, domain.ErrAlreadyExists
+	}
+	if err != nil {
+		return domain.Case{}, fmt.Errorf("create case: %w", err)
+	}
+	return c, nil
+}
+
+func (s *Store) UpdateCase(ctx context.Context, id, name string) (domain.Case, error) {
+	var c domain.Case
+	err := s.db.QueryRow(ctx,
+		`UPDATE cases SET name = $2 WHERE id = $1::uuid RETURNING id::text, number, name, created_at`,
+		id, name,
+	).Scan(&c.ID, &c.Number, &c.Name, &c.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Case{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Case{}, fmt.Errorf("update case: %w", err)
+	}
+	return c, nil
+}
+
+func (s *Store) DeleteCase(ctx context.Context, id string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM cases WHERE id = $1::uuid`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) ListCaseMaterials(ctx context.Context, caseID string) ([]domain.CaseMaterial, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT cm.id::text, cm.case_id::text, cm.material_id::text, m.name, cm.quantity
+		FROM case_materials cm
+		JOIN materials m ON m.id = cm.material_id
+		WHERE cm.case_id = $1::uuid
+		ORDER BY m.name
+	`, caseID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.CaseMaterial, 0)
+	for rows.Next() {
+		var item domain.CaseMaterial
+		if err := rows.Scan(&item.ID, &item.CaseID, &item.MaterialID, &item.MaterialName, &item.Quantity); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) AddCaseMaterial(ctx context.Context, caseID, materialID string, quantity int, transfers []domain.CaseTransferSource) (domain.CaseMaterial, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.CaseMaterial{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var totalQuantity int
+	if err := tx.QueryRow(ctx, `SELECT total_quantity FROM materials WHERE id = $1::uuid`, materialID).Scan(&totalQuantity); err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.CaseMaterial{}, domain.ErrNotFound
+		}
+		return domain.CaseMaterial{}, fmt.Errorf("load material stock: %w", err)
+	}
+
+	var totalInCases int
+	if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(quantity), 0) FROM case_materials WHERE material_id = $1::uuid`, materialID).Scan(&totalInCases); err != nil {
+		return domain.CaseMaterial{}, fmt.Errorf("sum case stock: %w", err)
+	}
+	unassigned := totalQuantity - totalInCases
+
+	transferTotal := 0
+	for _, t := range transfers {
+		if t.Quantity <= 0 || t.CaseID == "" || t.CaseID == caseID {
+			continue
+		}
+		var srcQty int
+		err := tx.QueryRow(ctx, `SELECT quantity FROM case_materials WHERE case_id = $1::uuid AND material_id = $2::uuid`, t.CaseID, materialID).Scan(&srcQty)
+		if errors.Is(err, pgx.ErrNoRows) || srcQty < t.Quantity {
+			return domain.CaseMaterial{}, fmt.Errorf("%w: source case does not have %d units", domain.ErrInvalidInput, t.Quantity)
+		}
+		if err != nil {
+			return domain.CaseMaterial{}, fmt.Errorf("check source case: %w", err)
+		}
+		if srcQty == t.Quantity {
+			if _, err := tx.Exec(ctx, `DELETE FROM case_materials WHERE case_id = $1::uuid AND material_id = $2::uuid`, t.CaseID, materialID); err != nil {
+				return domain.CaseMaterial{}, fmt.Errorf("delete source case material: %w", err)
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `UPDATE case_materials SET quantity = quantity - $3 WHERE case_id = $1::uuid AND material_id = $2::uuid`, t.CaseID, materialID, t.Quantity); err != nil {
+				return domain.CaseMaterial{}, fmt.Errorf("decrement source case material: %w", err)
+			}
+		}
+		transferTotal += t.Quantity
+	}
+
+	if quantity > unassigned+transferTotal {
+		return domain.CaseMaterial{}, fmt.Errorf("%w: only %d unassigned units available (need %d)", domain.ErrInvalidInput, unassigned, quantity)
+	}
+
+	var item domain.CaseMaterial
+	err = tx.QueryRow(ctx, `
+		INSERT INTO case_materials (case_id, material_id, quantity)
+		VALUES ($1::uuid, $2::uuid, $3)
+		ON CONFLICT (case_id, material_id) DO UPDATE SET quantity = case_materials.quantity + EXCLUDED.quantity
+		RETURNING id::text, case_id::text, material_id::text,
+			(SELECT name FROM materials WHERE id = $2::uuid),
+			quantity
+	`, caseID, materialID, quantity).Scan(&item.ID, &item.CaseID, &item.MaterialID, &item.MaterialName, &item.Quantity)
+	if err != nil {
+		return domain.CaseMaterial{}, fmt.Errorf("add case material: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.CaseMaterial{}, err
+	}
+	return item, nil
+}
+
+func (s *Store) RemoveCaseMaterial(ctx context.Context, caseID, lineID string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM case_materials WHERE case_id = $1::uuid AND id = $2::uuid`, caseID, lineID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
 func (s *Store) CreateTag(ctx context.Context, name string) (domain.Tag, error) {
 	var tag domain.Tag
 	err := s.db.QueryRow(ctx, `
@@ -252,6 +442,54 @@ func (s *Store) DeleteTag(ctx context.Context, id string) error {
 	commandTag, err := s.db.Exec(ctx, `DELETE FROM material_tags WHERE id = $1`, id)
 	if err != nil {
 		return err
+	}
+	if commandTag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) GetMaterialPicture(ctx context.Context, id string) ([]byte, string, error) {
+	var data []byte
+	var mime string
+	err := s.db.QueryRow(ctx, `
+		SELECT picture_data, picture_mime
+		FROM materials
+		WHERE id = $1`, id,
+	).Scan(&data, &mime)
+	if err != nil {
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, "", domain.ErrNotFound
+		}
+		return nil, "", fmt.Errorf("get material picture: %w", err)
+	}
+	if len(data) == 0 || mime == "" {
+		return nil, "", domain.ErrNotFound
+	}
+	return data, mime, nil
+}
+
+func (s *Store) SetMaterialPicture(ctx context.Context, id string, data []byte, mime string) error {
+	commandTag, err := s.db.Exec(ctx, `
+		UPDATE materials
+		SET picture_data = $2, picture_mime = $3
+		WHERE id = $1`, id, data, mime)
+	if err != nil {
+		return fmt.Errorf("set material picture: %w", err)
+	}
+	if commandTag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) DeleteMaterialPicture(ctx context.Context, id string) error {
+	commandTag, err := s.db.Exec(ctx, `
+		UPDATE materials
+		SET picture_data = NULL, picture_mime = ''
+		WHERE id = $1`, id)
+	if err != nil {
+		return fmt.Errorf("delete material picture: %w", err)
 	}
 	if commandTag.RowsAffected() == 0 {
 		return domain.ErrNotFound
@@ -307,7 +545,7 @@ func (s *Store) ListAvailability(ctx context.Context, eventID string) ([]domain.
 		SELECT m.id::text, m.sku, m.name, m.category, COALESCE(t.id::text, ''), COALESCE(t.name, ''),
 		       m.total_quantity,
 		       GREATEST(0, m.total_quantity - COALESCE(SUM(pl.quantity) FILTER (WHERE reserved.id IS NOT NULL), 0))::int AS available,
-		       m.daily_rate_cents, m.created_at
+		       m.daily_rate_cents, (m.picture_data IS NOT NULL) AS has_picture, m.created_at
 		FROM materials m
 		LEFT JOIN material_tags t ON t.id = m.tag_id
 		JOIN events target ON target.id = $1 AND target.status = 'confirmed'
@@ -325,12 +563,42 @@ func (s *Store) ListAvailability(ctx context.Context, eventID string) ([]domain.
 	materials := make([]domain.Material, 0)
 	for rows.Next() {
 		var item domain.Material
-		if err := rows.Scan(&item.ID, &item.SKU, &item.Name, &item.Category, &item.TagID, &item.Tag, &item.TotalQuantity, &item.AvailableNow, &item.DailyRateCents, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.SKU, &item.Name, &item.Category, &item.TagID, &item.Tag, &item.TotalQuantity, &item.AvailableNow, &item.DailyRateCents, &item.HasPicture, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		materials = append(materials, item)
 	}
-	return materials, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	caseRows, err := s.db.Query(ctx, `
+		SELECT cm.material_id::text, c.id::text, c.number, c.name, cm.quantity, c.created_at
+		FROM case_materials cm
+		JOIN cases c ON c.id = cm.case_id
+		ORDER BY c.number
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer caseRows.Close()
+	casesByMaterial := make(map[string][]domain.Case)
+	for caseRows.Next() {
+		var materialID string
+		var c domain.Case
+		if err := caseRows.Scan(&materialID, &c.ID, &c.Number, &c.Name, &c.Quantity, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		casesByMaterial[materialID] = append(casesByMaterial[materialID], c)
+	}
+	if err := caseRows.Err(); err != nil {
+		return nil, err
+	}
+	for i := range materials {
+		if list, ok := casesByMaterial[materials[i].ID]; ok {
+			materials[i].Cases = list
+		}
+	}
+	return materials, nil
 }
 
 func (s *Store) ListPackingLines(ctx context.Context, eventID string) ([]domain.PackingLine, error) {

@@ -19,6 +19,7 @@
         <nav class="main-nav" aria-label="Main navigation">
           <button class="nav-link active" data-page="dashboard"><span class="nav-icon">⌂</span>Overview</button>
           <button class="nav-link" data-page="materials"><span class="nav-icon">▦</span>Materials<span class="nav-count" id="nav-material-count"></span></button>
+          <button class="nav-link" data-page="cases"><span class="nav-icon">◫</span>Cases</button>
           <button class="nav-link" data-page="events"><span class="nav-icon">▣</span>Events &amp; packing</button>
           <button class="nav-link" data-page="documents"><span class="nav-icon">▤</span>Quotes &amp; invoices</button>
         </nav>
@@ -89,8 +90,18 @@
     <div id="modal-root"></div>
     <div id="security-modal-root"></div>
     <div id="toast" class="toast" role="status"></div>
-    <script src="/shared.js" defer></script>
-    <script src="/account-security.js" defer></script>
-    <script src="/app.js" defer></script>
+    <script src="/js/shared.js" defer></script>
+    <script src="/js/modules/state.js" defer></script>
+    <script src="/js/modules/ui.js" defer></script>
+    <script src="/js/modules/dashboard.js" defer></script>
+    <script src="/js/modules/materials.js" defer></script>
+    <script src="/js/modules/cases.js" defer></script>
+    <script src="/js/modules/events.js" defer></script>
+    <script src="/js/modules/documents.js" defer></script>
+    <script src="/js/modules/users.js" defer></script>
+    <script src="/js/modules/shell.js" defer></script>
+    <script src="/js/account-security.js" defer></script>
+    <script src="/js/app.js" defer></script>
+
   </body>
 </html>
