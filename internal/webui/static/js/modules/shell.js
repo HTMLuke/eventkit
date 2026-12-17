@@ -161,7 +161,16 @@ function closeMobileNavigation(returnFocus = false) {
   syncMobileNavigation();
   if (returnFocus) mobileNavigationToggle.focus();
 }
+document.querySelectorAll('.nav-card-toggle').forEach((toggle) => {
+  toggle.addEventListener('click', () => {
+    const panelId = toggle.getAttribute('aria-controls');
+    const panel = panelId ? document.getElementById(panelId) : null;
+    const isExpanded = toggle.getAttribute('aria-expanded') === 'true';
 
+    toggle.setAttribute('aria-expanded', String(!isExpanded));
+    if (panel) panel.hidden = isExpanded;
+  });
+});
 function toggleMobileNavigation() {
   const isOpen = mobileNavigationToggle.getAttribute("aria-expanded") === "true";
   if (isOpen) {

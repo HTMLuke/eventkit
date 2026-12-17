@@ -16,10 +16,30 @@
           <span>eventkit<span class="brand-period">.</span></span>
         </a>
         <div class="workspace-label">WORKSPACE</div>
+
         <nav class="main-nav" aria-label="Main navigation">
           <button class="nav-link active" data-page="dashboard"><span class="nav-icon">⌂</span>Overview</button>
-          <button class="nav-link" data-page="materials"><span class="nav-icon">▦</span>Materials<span class="nav-count" id="nav-material-count"></span></button>
-          <button class="nav-link" data-page="cases"><span class="nav-icon">◫</span>Cases</button>
+
+          <div class="nav-card">
+            <button class="nav-card-toggle" type="button" aria-expanded="false" aria-controls="inventory-panel">
+              <span class="nav-icon">◫</span>
+              <span class="nav-card-title">Inventory</span>
+              <svg class="nav-card-chevron" aria-hidden="true" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+            </button>
+            <div id="inventory-panel" class="nav-card-body" hidden>
+              <button class="nav-link nav-card-link" data-page="materials">
+                <span>Materials</span>
+                <span class="nav-count" id="nav-material-count"></span>
+              </button>
+              <button class="nav-link nav-card-link" data-page="cases">
+                <span>Cases</span>
+              </button>
+              <button class="nav-link nav-card-link" data-page="sets">
+                <span>Sets</span>
+              </button>
+            </div>
+          </div>
+
           <button class="nav-link" data-page="events"><span class="nav-icon">▣</span>Events &amp; packing</button>
           <button class="nav-link" data-page="documents"><span class="nav-icon">▤</span>Quotes &amp; invoices</button>
         </nav>
@@ -102,6 +122,5 @@
     <script src="/js/modules/shell.js" defer></script>
     <script src="/js/account-security.js" defer></script>
     <script src="/js/app.js" defer></script>
-
   </body>
 </html>
