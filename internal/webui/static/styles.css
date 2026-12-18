@@ -625,4 +625,8 @@ td:first-child { color: #293648; font-weight: 600; }
   border-radius: 8px;
   box-shadow: 0 8px 24px rgba(15, 23, 42, 0.12);
   pointer-events: none;
+.field:has([required]) > label::after {
+  content: " *";
+  color: #dc2626;
+  font-weight: 600;
 }

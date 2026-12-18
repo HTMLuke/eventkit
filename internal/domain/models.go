@@ -37,14 +37,15 @@ type Material struct {
 }
 
 type Event struct {
-	ID           string    `json:"id"`
-	Name         string    `json:"name"`
-	CustomerName string    `json:"customer_name"`
-	Location     string    `json:"location"`
-	StartsOn     string    `json:"starts_on"`
-	EndsOn       string    `json:"ends_on"`
-	Status       string    `json:"status"`
-	CreatedAt    time.Time `json:"created_at"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	CustomerID   string `json:"customer_id,omitempty"`
+	CustomerName string `json:"customer_name"`
+	Location     string `json:"location"`
+	StartsOn     string `json:"starts_on"`
+	EndsOn       string `json:"ends_on"`
+	Status       string `json:"status"`
+	CreatedAt    string `json:"created_at"`
 }
 
 type PackingLine struct {
@@ -212,6 +213,36 @@ type SetItem struct {
 	MaterialID   string `json:"material_id,omitempty"`
 	MaterialName string `json:"material_name,omitempty"`
 	Quantity     int    `json:"quantity"`
+}
+
+type Customer struct {
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	ContactName string `json:"contact_name,omitempty"`
+	Email       string `json:"email,omitempty"`
+	Phone       string `json:"phone,omitempty"`
+	Street      string `json:"street,omitempty"`
+	PostalCode  string `json:"postal_code,omitempty"`
+	City        string `json:"city,omitempty"`
+	Country     string `json:"country,omitempty"`
+	VatID       string `json:"vat_id,omitempty"`
+	Notes       string `json:"notes,omitempty"`
+	EventCount  int    `json:"event_count"`
+	CreatedAt   string `json:"created_at"`
+	UpdatedAt   string `json:"updated_at"`
+}
+
+type CustomerInput struct {
+	Name        string `json:"name"`
+	ContactName string `json:"contact_name"`
+	Email       string `json:"email"`
+	Phone       string `json:"phone"`
+	Street      string `json:"street"`
+	PostalCode  string `json:"postal_code"`
+	City        string `json:"city"`
+	Country     string `json:"country"`
+	VatID       string `json:"vat_id"`
+	Notes       string `json:"notes"`
 }
 
 func CalculateTaxCents(netCents int64, rateBPS int) int64 {

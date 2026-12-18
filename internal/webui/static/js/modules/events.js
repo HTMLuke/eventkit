@@ -16,24 +16,59 @@ function eventCard(event) {
 
 function openEventModal() {
   const today = new Date().toISOString().slice(0, 10);
-  openModal("Create an event", "Set the dates and details to begin planning.", `<div class="form-grid">
-    ${field("Event name", "name", "text", true, "e.g. Summer Sound Festival", true)}
-    ${field("Customer / organiser", "customer_name", "text", true, "Customer name")}
-    ${field("Location / venue", "location", "text", true, "Venue or address", true)}
-    ${field("Start date", "starts_on", "date", true, "", false, today)}
-    ${field("End date", "ends_on", "date", true, "", false, today)}
-  </div>`, "Create event", async (event) => {
-    event.preventDefault();
-    const data = Object.fromEntries(new FormData(event.currentTarget));
-    try {
-      await api("/api/events", { method: "POST", body: JSON.stringify(data) });
-      closeModal();
-      toast("Event created");
-      await renderPage();
-    } catch (error) {
-      toast(error.message, true);
+  const customers = Array.isArray(state.customers) ? state.customers : [];
+  const customerOptions = [
+    `<option value="">Select a customer...</option>`,
+    ...customers.map((c) => {
+      const label = c.contact_name ? `${c.name} (${c.contact_name})` : c.name;
+      return `<option value="${escapeHTML(c.id)}" data-name="${escapeHTML(c.name || "")}">${escapeHTML(label)}</option>`;
+    }),
+  ].join("");
+
+  openModal(
+    "Create an event",
+    "Set the dates and details to begin planning.",
+    `<div class="form-grid">
+      ${field("Event name", "name", "text", true, "e.g. Summer Sound Festival", true)}
+      <div class="field">
+        <label for="customer_id">Customer / organiser</label>
+        <select id="customer_id" name="customer_id" class="form-control" required>
+          ${customerOptions}
+        </select>
+      </div>
+      ${field("Location / venue", "location", "text", true, "Venue or address", true)}
+      ${field("Start date", "starts_on", "date", true, "", false, today)}
+      ${field("End date", "ends_on", "date", true, "", false, today)}
+    </div>`,
+    "Create event",
+    async (event) => {
+      event.preventDefault();
+      const form = event.currentTarget;
+      const data = Object.fromEntries(new FormData(form));
+      const select = form.querySelector("#customer_id");
+      const selectedOption = select?.selectedOptions?.[0];
+      const customerName = selectedOption?.dataset?.name || "";
+
+      const payload = {
+        ...data,
+        customer_name: customerName,
+      };
+      if (data.customer_id) {
+        payload.customer_id = data.customer_id;
+      } else {
+        delete payload.customer_id;
+      }
+
+      try {
+        await api("/api/events", { method: "POST", body: JSON.stringify(payload) });
+        closeModal();
+        toast("Event created");
+        await renderPage();
+      } catch (error) {
+        toast(error.message, true);
+      }
     }
-  });
+  );
 }
 
 function deleteEvent(eventID) {
@@ -620,28 +655,196 @@ async function removePackingItem(eventID, lineID) {
   }
 }
 
+function mapCountryToCode(country) {
+  const normalized = String(country || "").trim().toLowerCase();
+  const map = {
+    germany: "DE",
+    deutschland: "DE",
+    austria: "AT",
+    österreich: "AT",
+    switzerland: "CH",
+    schweiz: "CH",
+  };
+  if (map[normalized]) return map[normalized];
+  if (/^[a-z]{2}$/i.test(normalized)) return normalized.toUpperCase();
+  return "DE";
+}
+
+function getDefaultDueDate(daysAhead = 14) {
+  const d = new Date();
+  d.setDate(d.getDate() + daysAhead);
+  return d.toISOString().slice(0, 10);
+}
+
+function fillInvoiceCustomerFields(customer, event) {
+  const form =
+    document.querySelector(".modal-backdrop .modal #modal-form") ||
+    document.getElementById("modal-form");
+  if (!form) {
+    console.warn("[fillInvoiceCustomerFields] #modal-form not found");
+    return;
+  }
+
+  const setVal = (selectors, value, { overwrite = false } = {}) => {
+    const list = Array.isArray(selectors) ? selectors : [selectors];
+    let el = null;
+    for (const sel of list) {
+      el = form.querySelector(sel);
+      if (el) break;
+    }
+    if (!el) {
+      console.warn("[fillInvoiceCustomerFields] Field not found", { selectors: list });
+      return;
+    }
+    if (!overwrite && el.value) return;
+    el.value = value ?? "";
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  };
+
+  const email =
+    customer?.email ??
+    customer?.contact_email ??
+    event?.customer_email ??
+    "";
+
+  setVal(["#customer_email", '[name="customer_email"]', '[type="email"]'], email, { overwrite: true });
+  setVal(["#customer_name", '[name="customer_name"]', '[name="customer"]'], customer?.name || event?.customer_name || "");
+  setVal(["#street", '[name="street"]', '[name="address"]'], customer?.street || "");
+  setVal(["#postal_code", '[name="postal_code"]', '[name="zip"]'], customer?.postal_code || "");
+  setVal(["#city", '[name="city"]'], customer?.city || "");
+  setVal(["#country_code", '[name="country_code"]', '[name="country"]'], mapCountryToCode(customer?.country));
+  setVal(["#currency", '[name="currency"]'], "EUR");
+  setVal(["#due_date", '[name="due_date"]', '[type="date"]'], getDefaultDueDate(14));
+}
+
 async function openInvoiceFromEvent(eventID) {
   const event = state.events.find((item) => item.id === eventID);
-  if (!event) return toast("Event not found", true);
+  if (!event) {
+    console.warn("[openInvoiceFromEvent] Event not found", { eventID });
+    toast("Event not found", true);
+    return;
+  }
+
   try {
-    const packingLines = await api(`/api/events/${eventID}/packing-list`);
-    if (!packingLines.length) {
+    const packingLinesPromise = api(`/api/events/${eventID}/packing-list`);
+
+    let customersPromise;
+    if (Array.isArray(state.customers) && state.customers.length > 0) {
+      customersPromise = Promise.resolve(state.customers);
+    } else {
+      customersPromise = api("/api/customers").then((list) => {
+        if (Array.isArray(list)) {
+          state.customers = list;
+        } else {
+          console.warn("[openInvoiceFromEvent] /api/customers returned non-array", list);
+          state.customers = [];
+        }
+        return state.customers;
+      });
+    }
+
+    const [packingLines, customers] = await Promise.all([packingLinesPromise, customersPromise]);
+
+    if (!Array.isArray(packingLines) || packingLines.length === 0) {
+      console.warn("[openInvoiceFromEvent] Packing list empty or invalid", { eventID, packingLines });
       toast("Add equipment to the packing list before creating an invoice", true);
       return;
     }
-    const days = Math.max(1, Math.floor(
-      (Date.parse(`${event.ends_on}T00:00:00Z`) - Date.parse(`${event.starts_on}T00:00:00Z`)) / 86400000
-    ) + 1);
-    const materialByID = new Map(state.materials.map((material) => [material.id, material]));
-    const lines = packingLines.map((line) => ({
-      description: `${line.material_name} · ${line.quantity} ${line.quantity === 1 ? "unit" : "units"} × ${days} ${days === 1 ? "day" : "days"}`,
-      quantity: line.quantity,
-      unit_cents: (materialByID.get(line.material_id)?.daily_rate_cents || 0) * days,
-      tag: line.tag || "",
-      tax_rate_bps: 1900
-    }));
-    openDocumentModal("invoice", { event, lines });
+
+    let customer = null;
+    if (event.customer_id) {
+      customer = customers.find((c) => String(c.id) === String(event.customer_id)) || null;
+      if (!customer) {
+        console.warn("[openInvoiceFromEvent] Customer not found by customer_id", {
+          customer_id: event.customer_id,
+        });
+      }
+    } else if (event.customer_name) {
+      const targetName = String(event.customer_name).trim().toLowerCase();
+      customer = customers.find((c) => (c.name || "").trim().toLowerCase() === targetName) || null;
+      if (!customer) {
+        console.warn("[openInvoiceFromEvent] Customer not found by customer_name", {
+          customer_name: event.customer_name,
+        });
+      }
+    }
+
+    const startMs = Date.parse(`${event.starts_on}T00:00:00Z`);
+    const endMs = Date.parse(`${event.ends_on}T00:00:00Z`);
+    let days = 1;
+
+    if (Number.isNaN(startMs) || Number.isNaN(endMs)) {
+      console.warn("[openInvoiceFromEvent] Invalid event dates, falling back to 1 day", {
+        starts_on: event.starts_on,
+        ends_on: event.ends_on,
+      });
+    } else {
+      const rawDays = Math.floor((endMs - startMs) / 86400000) + 1;
+      if (rawDays < 1) {
+        console.warn("[openInvoiceFromEvent] ends_on before starts_on, clamping to 1 day", {
+          rawDays,
+          starts_on: event.starts_on,
+          ends_on: event.ends_on,
+        });
+        days = 1;
+      } else {
+        days = rawDays;
+      }
+    }
+
+    const materialByID = new Map();
+    for (const material of state.materials || []) {
+      materialByID.set(String(material.id), material);
+    }
+
+    const lines = [];
+    for (const line of packingLines) {
+      const quantity = Number(line.quantity) || 0;
+      if (quantity <= 0) {
+        console.warn("[openInvoiceFromEvent] Skipping packing line with quantity <= 0", line);
+        continue;
+      }
+
+      const material = materialByID.get(String(line.material_id));
+      if (!material) {
+        console.warn("[openInvoiceFromEvent] Material not found in state.materials", {
+          material_id: line.material_id,
+          line,
+        });
+      }
+
+      const dailyRateCents = Number(material?.daily_rate_cents) || 0;
+      const unitCents = dailyRateCents * days;
+
+      const unitLabel = quantity === 1 ? "unit" : "units";
+      const dayLabel = days === 1 ? "day" : "days";
+      const description = `${line.material_name} · ${quantity} ${unitLabel} × ${days} ${dayLabel}`;
+
+      lines.push({
+        description,
+        quantity,
+        unit_cents: unitCents,
+        tag: line.tag || "",
+        tax_rate_bps: 1900,
+      });
+    }
+
+    if (lines.length === 0) {
+      console.warn("[openInvoiceFromEvent] No valid invoice lines generated", { eventID, packingLines });
+      toast("No valid items to create an invoice", true);
+      return;
+    }
+
+    const customerID = customer?.id ?? event?.customer_id ?? null;
+    openDocumentModal("invoice", { event, customer, customer_id: customerID, lines });
+
+    // Kurz warten, falls das Modal asynchron/im nächsten Tick rendert
+    requestAnimationFrame(() => {
+      fillInvoiceCustomerFields(customer, event);
+    });
   } catch (error) {
-    toast(error.message, true);
+    console.error("[openInvoiceFromEvent] Failed", error);
+    toast(error?.message || "Failed to open invoice", true);
   }
 }

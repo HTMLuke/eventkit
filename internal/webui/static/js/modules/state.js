@@ -19,7 +19,10 @@ const state = {
   sets: [],
   caseShowAssigned: document.cookie.split("; ").some((c) => c === "eventkit_case_show_assigned=true"),
   materialTab: "materials",
-  readNotifications: new Set()
+  readNotifications: new Set(),
+  customers: [],
+  selectedCustomer: null,
+  customerFilter: "",
 };
 
 const titles = {
@@ -29,6 +32,7 @@ const titles = {
   sets: ["Sets", "Bundle cases and individual materials under one name"],
   events: ["Events & packing", "Plan upcoming jobs and build the packing lists."],
   documents: ["Quotes & invoices", "Create customer documents and export UBL XML."],
+  customers: ["Customers", "Manage your customer database and their billing addresses."],
   users: ["User management", "Create and update normal user accounts."]
 };
 
@@ -59,13 +63,14 @@ function toast(message, error = false) {
 }
 
 async function loadCommon() {
-  const [materials, events, documents, tags, cases, sets] = await Promise.all([
+  const [materials, events, documents, tags, cases, sets, customers] = await Promise.all([
     api("/api/materials"),
     api("/api/events"),
     api("/api/documents"),
     api("/api/tags"),
     api("/api/cases"),
     api("/api/sets")
+    api("/api/customers")
   ]);
   state.materials = materials;
   state.events = events;
@@ -73,5 +78,6 @@ async function loadCommon() {
   state.tags = tags;
   state.cases = cases;
   state.sets = sets;
+  state.customers = customers;
   updateNotifications();
 }

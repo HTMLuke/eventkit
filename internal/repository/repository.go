@@ -63,6 +63,14 @@ type DashboardRepository interface {
 	Dashboard(context.Context) (domain.Dashboard, error)
 }
 
+type CustomerRepository interface {
+	ListCustomers(ctx context.Context, query string) ([]domain.Customer, error)
+	GetCustomer(ctx context.Context, id string) (domain.Customer, error)
+	CreateCustomer(ctx context.Context, input domain.CustomerInput) (domain.Customer, error)
+	UpdateCustomer(ctx context.Context, id string, input domain.CustomerInput) (domain.Customer, error)
+	DeleteCustomer(ctx context.Context, id string) error
+}
+
 type UserRepository interface {
 	HasUsers(context.Context) (bool, error)
 	CreateInitialAdmin(context.Context, string, string) error
@@ -115,4 +123,5 @@ type Store interface {
 	DocumentRepository
 	DashboardRepository
 	UserRepository
+	CustomerRepository
 }
