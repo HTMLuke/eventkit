@@ -69,7 +69,7 @@ async function loadCommon() {
     api("/api/documents"),
     api("/api/tags"),
     api("/api/cases"),
-    api("/api/sets")
+    api("/api/sets"),
     api("/api/customers")
   ]);
   state.materials = materials;

@@ -2287,6 +2287,13 @@ func (s *Store) RemoveSetItem(ctx context.Context, setID, lineID string) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM set_items WHERE set_id = $1::uuid AND id = $2::uuid`, setID, lineID)
 	if err != nil {
 		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
 func mapCustomerError(err error) error {
 	if err == nil {
 		return nil
