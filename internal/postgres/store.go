@@ -499,7 +499,9 @@ func (s *Store) DeleteMaterialPicture(ctx context.Context, id string) error {
 
 func (s *Store) ListEvents(ctx context.Context) ([]domain.Event, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT id::text, name, customer_name, location, starts_on::text, ends_on::text, status, created_at
+		SELECT id::text, name, COALESCE(customer_id::text, ''), customer_name, location,
+		       starts_on::text, ends_on::text, status,
+		       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
 		FROM events ORDER BY starts_on, name`)
 	if err != nil {
 		return nil, err
@@ -508,7 +510,7 @@ func (s *Store) ListEvents(ctx context.Context) ([]domain.Event, error) {
 	events := make([]domain.Event, 0)
 	for rows.Next() {
 		var event domain.Event
-		if err := rows.Scan(&event.ID, &event.Name, &event.CustomerName, &event.Location, &event.StartsOn, &event.EndsOn, &event.Status, &event.CreatedAt); err != nil {
+		if err := rows.Scan(&event.ID, &event.Name, &event.CustomerID, &event.CustomerName, &event.Location, &event.StartsOn, &event.EndsOn, &event.Status, &event.CreatedAt); err != nil {
 			return nil, err
 		}
 		events = append(events, event)
@@ -518,10 +520,10 @@ func (s *Store) ListEvents(ctx context.Context) ([]domain.Event, error) {
 
 func (s *Store) CreateEvent(ctx context.Context, event domain.Event) (domain.Event, error) {
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO events (name, customer_name, location, starts_on, ends_on, status)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		RETURNING id::text, created_at`,
-		event.Name, event.CustomerName, event.Location, event.StartsOn, event.EndsOn, event.Status,
+		INSERT INTO events (name, customer_id, customer_name, location, starts_on, ends_on, status)
+		VALUES ($1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7)
+		RETURNING id::text, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`,
+		event.Name, event.CustomerID, event.CustomerName, event.Location, event.StartsOn, event.EndsOn, event.Status,
 	).Scan(&event.ID, &event.CreatedAt)
 	if err != nil {
 		return domain.Event{}, fmt.Errorf("create event: %w", err)
@@ -864,7 +866,8 @@ func (s *Store) Dashboard(ctx context.Context) (domain.Dashboard, error) {
 		return domain.Dashboard{}, err
 	}
 	rows, err := s.db.Query(ctx, `
-		SELECT id::text, name, customer_name, location, starts_on::text, ends_on::text, status, created_at
+		SELECT id::text, name, customer_name, location, starts_on::text, ends_on::text, status,
+		       to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
 		FROM events WHERE starts_on >= CURRENT_DATE AND status = 'confirmed'
 		ORDER BY starts_on LIMIT 5`)
 	if err != nil {
