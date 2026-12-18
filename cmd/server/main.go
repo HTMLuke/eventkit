@@ -94,6 +94,7 @@ func run(logger *slog.Logger) error {
 		httpapi.NewDocumentController(service.NewDocumentService(store), logger, httpapiSeller()),
 		httpapi.NewTagController(service.NewTagService(store), logger),
 		httpapi.NewCaseController(service.NewCaseService(store), logger),
+		httpapi.NewCustomerController(service.NewCustomerService(store), logger),
 	)
 	server := &http.Server{
 		Addr:              env("HTTP_ADDR", ":8080"),

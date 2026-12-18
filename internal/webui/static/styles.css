@@ -576,3 +576,8 @@ td:first-child { color: #293648; font-weight: 600; }
   font-size: 12.5px;
   border-radius: 7px;
 }
+.field:has([required]) > label::after {
+  content: " *";
+  color: #dc2626;
+  font-weight: 600;
+}

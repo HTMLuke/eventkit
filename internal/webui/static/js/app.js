@@ -16,6 +16,7 @@ async function renderPage() {
     if (state.page === "cases") return state.selectedCase ? await renderCaseDetail() : renderCases();
     if (state.page === "events") return renderEvents();
     if (state.page === "documents") return renderDocuments();
+    if (state.page === "customers") return renderCustomers();
     if (state.page === "users") {
       state.users = await api("/api/users");
       return renderUsersPage();
@@ -32,6 +33,7 @@ function headingButtons() {
   if (state.page === "cases") return `<button class="button button-primary" data-action="add-case">＋ New case</button>`;
   if (state.page === "events") return `<button class="button button-primary" data-action="add-event">＋ New event</button>`;
   if (state.page === "documents") return `<button class="button button-secondary" data-action="add-quote">＋ New quote</button><button class="button button-primary" data-action="add-invoice">＋ New invoice</button>`;
+  if (state.page === "customers") return `<button class="button button-primary" data-action="add-customer">＋ New customer</button>`;
   return `<button class="button button-secondary" data-action="set-page" data-page="events">View calendar</button><button class="button button-primary" data-action="add-event">＋ New event</button>`;
 }
 
@@ -89,6 +91,15 @@ document.addEventListener("click", (event) => {
     case "close-case":
       state.selectedCase = null;
       renderPage();
+      break;
+    case "add-customer":
+      openCustomerModal();
+      break;
+    case "edit-customer":
+      openCustomerModal((state.customers || []).find((c) => String(c.id) === String(id)) || null);
+      break;
+    case "delete-customer":
+      deleteCustomer(id);
       break;
     case "add-case-material":
       openAddCaseMaterialModal();

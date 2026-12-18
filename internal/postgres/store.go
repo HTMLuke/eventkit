@@ -1513,3 +1513,178 @@ func mapUserWriteError(err error) error {
 	}
 	return err
 }
+
+func mapCustomerError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrNotFound
+	}
+	var postgresError *pgconn.PgError
+	if errors.As(err, &postgresError) {
+		switch postgresError.Code {
+		case "23505":
+			return domain.ErrAlreadyExists
+		case "22P02", "23502", "23514":
+			return domain.ErrInvalidInput
+		case "23503":
+			return domain.ErrInUse
+		}
+	}
+	return err
+}
+
+func (s *Store) ListCustomers(ctx context.Context, query string) ([]domain.Customer, error) {
+	q := strings.TrimSpace(query)
+	rows, err := s.db.Query(ctx, `
+		SELECT
+			c.id::text,
+			c.name,
+			c.contact_name,
+			c.email,
+			c.phone,
+			c.street,
+			c.postal_code,
+			c.city,
+			c.country,
+			c.vat_id,
+			c.notes,
+			COUNT(e.id)::int AS event_count,
+			to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+			to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+		FROM customers c
+		LEFT JOIN events e ON e.customer_id = c.id
+		WHERE ($1 = '' OR
+			c.name ILIKE '%' || $1 || '%' OR
+			c.contact_name ILIKE '%' || $1 || '%' OR
+			c.email ILIKE '%' || $1 || '%' OR
+			c.city ILIKE '%' || $1 || '%')
+		GROUP BY c.id
+		ORDER BY lower(c.name) ASC, c.created_at DESC
+	`, q)
+	if err != nil {
+		return nil, mapCustomerError(err)
+	}
+	defer rows.Close()
+
+	out := make([]domain.Customer, 0)
+	for rows.Next() {
+		var c domain.Customer
+		if scanErr := rows.Scan(
+			&c.ID, &c.Name, &c.ContactName, &c.Email, &c.Phone,
+			&c.Street, &c.PostalCode, &c.City, &c.Country, &c.VatID, &c.Notes,
+			&c.EventCount, &c.CreatedAt, &c.UpdatedAt,
+		); scanErr != nil {
+			return nil, mapCustomerError(scanErr)
+		}
+		out = append(out, c)
+	}
+	return out, mapCustomerError(rows.Err())
+}
+
+func (s *Store) GetCustomer(ctx context.Context, id string) (domain.Customer, error) {
+	var c domain.Customer
+	err := s.db.QueryRow(ctx, `
+		SELECT
+			c.id::text,
+			c.name,
+			c.contact_name,
+			c.email,
+			c.phone,
+			c.street,
+			c.postal_code,
+			c.city,
+			c.country,
+			c.vat_id,
+			c.notes,
+			COUNT(e.id)::int AS event_count,
+			to_char(c.created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+			to_char(c.updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+		FROM customers c
+		LEFT JOIN events e ON e.customer_id = c.id
+		WHERE c.id = $1::uuid
+		GROUP BY c.id
+	`, id).Scan(
+		&c.ID, &c.Name, &c.ContactName, &c.Email, &c.Phone,
+		&c.Street, &c.PostalCode, &c.City, &c.Country, &c.VatID, &c.Notes,
+		&c.EventCount, &c.CreatedAt, &c.UpdatedAt,
+	)
+	if err != nil {
+		return domain.Customer{}, mapCustomerError(err)
+	}
+	return c, nil
+}
+
+func (s *Store) CreateCustomer(ctx context.Context, input domain.CustomerInput) (domain.Customer, error) {
+	var c domain.Customer
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO customers (
+			name, contact_name, email, phone, street, postal_code, city, country, vat_id, notes
+		)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		RETURNING
+			id::text, name, contact_name, email, phone, street, postal_code, city, country, vat_id, notes,
+			0::int,
+			to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+			to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+	`,
+		input.Name, input.ContactName, input.Email, input.Phone,
+		input.Street, input.PostalCode, input.City, input.Country, input.VatID, input.Notes,
+	).Scan(
+		&c.ID, &c.Name, &c.ContactName, &c.Email, &c.Phone,
+		&c.Street, &c.PostalCode, &c.City, &c.Country, &c.VatID, &c.Notes,
+		&c.EventCount, &c.CreatedAt, &c.UpdatedAt,
+	)
+	if err != nil {
+		return domain.Customer{}, mapCustomerError(err)
+	}
+	return c, nil
+}
+
+func (s *Store) UpdateCustomer(ctx context.Context, id string, input domain.CustomerInput) (domain.Customer, error) {
+	var c domain.Customer
+	err := s.db.QueryRow(ctx, `
+		UPDATE customers
+		SET
+			name = $2,
+			contact_name = $3,
+			email = $4,
+			phone = $5,
+			street = $6,
+			postal_code = $7,
+			city = $8,
+			country = $9,
+			vat_id = $10,
+			notes = $11,
+			updated_at = now()
+		WHERE id = $1::uuid
+		RETURNING
+			id::text, name, contact_name, email, phone, street, postal_code, city, country, vat_id, notes,
+			(SELECT COUNT(*)::int FROM events WHERE customer_id = customers.id),
+			to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
+			to_char(updated_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
+	`,
+		id, input.Name, input.ContactName, input.Email, input.Phone,
+		input.Street, input.PostalCode, input.City, input.Country, input.VatID, input.Notes,
+	).Scan(
+		&c.ID, &c.Name, &c.ContactName, &c.Email, &c.Phone,
+		&c.Street, &c.PostalCode, &c.City, &c.Country, &c.VatID, &c.Notes,
+		&c.EventCount, &c.CreatedAt, &c.UpdatedAt,
+	)
+	if err != nil {
+		return domain.Customer{}, mapCustomerError(err)
+	}
+	return c, nil
+}
+
+func (s *Store) DeleteCustomer(ctx context.Context, id string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM customers WHERE id = $1::uuid`, id)
+	if err != nil {
+		return mapCustomerError(err)
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
