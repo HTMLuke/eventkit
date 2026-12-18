@@ -27,6 +27,32 @@ type Store struct {
 
 var _ repository.Store = (*Store)(nil)
 
+const eventMaterialRequirementsCTE = `
+WITH raw_event_material_requirements AS (
+	SELECT pl.event_id, pl.material_id, pl.quantity::bigint AS quantity
+	FROM packing_list_lines pl
+	UNION ALL
+	SELECT ec.event_id, cm.material_id, (ec.quantity::bigint * cm.quantity::bigint)
+	FROM event_cases ec
+	JOIN case_materials cm ON cm.case_id = ec.case_id
+	UNION ALL
+	SELECT es.event_id, si.material_id, (es.quantity::bigint * si.quantity::bigint)
+	FROM event_sets es
+	JOIN set_items si ON si.set_id = es.set_id AND si.item_type = 'material'
+	UNION ALL
+	SELECT es.event_id, cm.material_id,
+	       (es.quantity::bigint * si.quantity::bigint * cm.quantity::bigint)
+	FROM event_sets es
+	JOIN set_items si ON si.set_id = es.set_id AND si.item_type = 'case'
+	JOIN case_materials cm ON cm.case_id = si.case_id
+),
+event_material_requirements AS (
+	SELECT event_id, material_id, SUM(quantity)::bigint AS quantity
+	FROM raw_event_material_requirements
+	GROUP BY event_id, material_id
+)
+`
+
 func New(ctx context.Context, databaseURL string) (*Store, error) {
 	config, err := pgxpool.ParseConfig(databaseURL)
 	if err != nil {
@@ -111,18 +137,18 @@ func (s *Store) applyMigration(ctx context.Context, entry fs.DirEntry) error {
 }
 
 func (s *Store) ListMaterials(ctx context.Context) ([]domain.Material, error) {
-	rows, err := s.db.Query(ctx, `
+	rows, err := s.db.Query(ctx, eventMaterialRequirementsCTE+`
 		SELECT m.id::text, m.sku, m.name, m.category, COALESCE(t.id::text, ''), COALESCE(t.name, ''),
 		       m.total_quantity,
-		       GREATEST(0, m.total_quantity - COALESCE(SUM(pl.quantity) FILTER (
+		       GREATEST(0, m.total_quantity - COALESCE(SUM(req.quantity) FILTER (
 		           WHERE e.starts_on <= CURRENT_DATE AND e.ends_on >= CURRENT_DATE
 		             AND e.status = 'confirmed'
 		       ), 0))::int AS available_now,
 		       m.daily_rate_cents, (m.picture_data IS NOT NULL) AS has_picture, m.created_at
 		FROM materials m
 		LEFT JOIN material_tags t ON t.id = m.tag_id
-		LEFT JOIN packing_list_lines pl ON pl.material_id = m.id
-		LEFT JOIN events e ON e.id = pl.event_id
+		LEFT JOIN event_material_requirements req ON req.material_id = m.id
+		LEFT JOIN events e ON e.id = req.event_id
 		GROUP BY m.id, t.id, t.name
 		ORDER BY m.name`)
 	if err != nil {
@@ -343,15 +369,43 @@ func (s *Store) ListCaseMaterials(ctx context.Context, caseID string) ([]domain.
 	return items, rows.Err()
 }
 
-func (s *Store) AddCaseMaterial(ctx context.Context, caseID, materialID string, quantity int, transfers []domain.CaseTransferSource) (domain.CaseMaterial, error) {
+func (s *Store) AddCaseMaterial(ctx context.Context, caseID, materialID string, quantity int, transfers []domain.CaseTransferSource, resolution domain.ConflictResolution) (domain.CaseMaterial, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return domain.CaseMaterial{}, err
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
 
+	transferTotal := 0
+	transferByCase := make(map[string]int)
+	for _, transfer := range transfers {
+		if transfer.Quantity <= 0 || transfer.CaseID == "" || transfer.CaseID == caseID {
+			continue
+		}
+		transferByCase[transfer.CaseID] += transfer.Quantity
+		transferTotal += transfer.Quantity
+	}
+	caseIDs := []string{caseID}
+	for sourceCaseID := range transferByCase {
+		caseIDs = append(caseIDs, sourceCaseID)
+	}
+	sort.Strings(caseIDs)
+	for _, lockCaseID := range caseIDs {
+		var lockedCaseID string
+		err := tx.QueryRow(ctx, `SELECT id::text FROM cases WHERE id = $1::uuid FOR UPDATE`, lockCaseID).Scan(&lockedCaseID)
+		if errors.Is(err, pgx.ErrNoRows) {
+			if lockCaseID == caseID {
+				return domain.CaseMaterial{}, domain.ErrNotFound
+			}
+			return domain.CaseMaterial{}, fmt.Errorf("%w: source case not found", domain.ErrInvalidInput)
+		}
+		if err != nil {
+			return domain.CaseMaterial{}, err
+		}
+	}
+
 	var totalQuantity int
-	if err := tx.QueryRow(ctx, `SELECT total_quantity FROM materials WHERE id = $1::uuid`, materialID).Scan(&totalQuantity); err != nil {
+	if err := tx.QueryRow(ctx, `SELECT total_quantity FROM materials WHERE id = $1::uuid FOR UPDATE`, materialID).Scan(&totalQuantity); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.CaseMaterial{}, domain.ErrNotFound
 		}
@@ -362,35 +416,44 @@ func (s *Store) AddCaseMaterial(ctx context.Context, caseID, materialID string, 
 	if err := tx.QueryRow(ctx, `SELECT COALESCE(SUM(quantity), 0) FROM case_materials WHERE material_id = $1::uuid`, materialID).Scan(&totalInCases); err != nil {
 		return domain.CaseMaterial{}, fmt.Errorf("sum case stock: %w", err)
 	}
-	unassigned := totalQuantity - totalInCases
+	unassigned := max(0, totalQuantity-totalInCases)
 
-	transferTotal := 0
-	for _, t := range transfers {
-		if t.Quantity <= 0 || t.CaseID == "" || t.CaseID == caseID {
-			continue
-		}
-		var srcQty int
-		err := tx.QueryRow(ctx, `SELECT quantity FROM case_materials WHERE case_id = $1::uuid AND material_id = $2::uuid`, t.CaseID, materialID).Scan(&srcQty)
-		if errors.Is(err, pgx.ErrNoRows) || srcQty < t.Quantity {
-			return domain.CaseMaterial{}, fmt.Errorf("%w: source case does not have %d units", domain.ErrInvalidInput, t.Quantity)
+	for sourceCaseID, transferQuantity := range transferByCase {
+		var sourceQuantity int
+		err := tx.QueryRow(ctx, `SELECT quantity FROM case_materials WHERE case_id = $1::uuid AND material_id = $2::uuid FOR UPDATE`, sourceCaseID, materialID).Scan(&sourceQuantity)
+		if errors.Is(err, pgx.ErrNoRows) || sourceQuantity < transferQuantity {
+			return domain.CaseMaterial{}, fmt.Errorf("%w: source case does not have %d units", domain.ErrInvalidInput, transferQuantity)
 		}
 		if err != nil {
 			return domain.CaseMaterial{}, fmt.Errorf("check source case: %w", err)
 		}
-		if srcQty == t.Quantity {
-			if _, err := tx.Exec(ctx, `DELETE FROM case_materials WHERE case_id = $1::uuid AND material_id = $2::uuid`, t.CaseID, materialID); err != nil {
-				return domain.CaseMaterial{}, fmt.Errorf("delete source case material: %w", err)
-			}
-		} else {
-			if _, err := tx.Exec(ctx, `UPDATE case_materials SET quantity = quantity - $3 WHERE case_id = $1::uuid AND material_id = $2::uuid`, t.CaseID, materialID, t.Quantity); err != nil {
-				return domain.CaseMaterial{}, fmt.Errorf("decrement source case material: %w", err)
-			}
-		}
-		transferTotal += t.Quantity
 	}
 
 	if quantity > unassigned+transferTotal {
 		return domain.CaseMaterial{}, fmt.Errorf("%w: only %d unassigned units available (need %d)", domain.ErrInvalidInput, unassigned, quantity)
+	}
+
+	deltas, err := s.caseMaterialDeltas(ctx, tx, caseID, materialID, quantity, transferByCase)
+	if err != nil {
+		return domain.CaseMaterial{}, err
+	}
+	if err := s.checkAndResolveMaterialDeltas(ctx, tx, deltas, resolution); err != nil {
+		return domain.CaseMaterial{}, err
+	}
+	for sourceCaseID, transferQuantity := range transferByCase {
+		var sourceQuantity int
+		if err := tx.QueryRow(ctx, `SELECT quantity FROM case_materials WHERE case_id = $1::uuid AND material_id = $2::uuid`, sourceCaseID, materialID).Scan(&sourceQuantity); err != nil {
+			return domain.CaseMaterial{}, err
+		}
+		if sourceQuantity == transferQuantity {
+			if _, err := tx.Exec(ctx, `DELETE FROM case_materials WHERE case_id = $1::uuid AND material_id = $2::uuid`, sourceCaseID, materialID); err != nil {
+				return domain.CaseMaterial{}, fmt.Errorf("delete source case material: %w", err)
+			}
+		} else {
+			if _, err := tx.Exec(ctx, `UPDATE case_materials SET quantity = quantity - $3 WHERE case_id = $1::uuid AND material_id = $2::uuid`, sourceCaseID, materialID, transferQuantity); err != nil {
+				return domain.CaseMaterial{}, fmt.Errorf("decrement source case material: %w", err)
+			}
+		}
 	}
 
 	var item domain.CaseMaterial
@@ -541,17 +604,18 @@ func (s *Store) DeleteEvent(ctx context.Context, id string) error {
 }
 
 func (s *Store) ListAvailability(ctx context.Context, eventID string) ([]domain.Material, error) {
-	rows, err := s.db.Query(ctx, `
+	rows, err := s.db.Query(ctx, eventMaterialRequirementsCTE+`
 		SELECT m.id::text, m.sku, m.name, m.category, COALESCE(t.id::text, ''), COALESCE(t.name, ''),
 		       m.total_quantity,
-		       GREATEST(0, m.total_quantity - COALESCE(SUM(pl.quantity) FILTER (WHERE reserved.id IS NOT NULL), 0))::int AS available,
+		       GREATEST(0, m.total_quantity - COALESCE(SUM(req.quantity) FILTER (WHERE reserved.id IS NOT NULL), 0))::int AS available,
 		       m.daily_rate_cents, (m.picture_data IS NOT NULL) AS has_picture, m.created_at
 		FROM materials m
 		LEFT JOIN material_tags t ON t.id = m.tag_id
 		JOIN events target ON target.id = $1 AND target.status = 'confirmed'
-		LEFT JOIN packing_list_lines pl ON pl.material_id = m.id
-		LEFT JOIN events reserved ON reserved.id = pl.event_id
+		LEFT JOIN event_material_requirements req ON req.material_id = m.id
+		LEFT JOIN events reserved ON reserved.id = req.event_id
 			AND reserved.status = 'confirmed'
+			AND reserved.ends_on >= CURRENT_DATE
 			AND reserved.starts_on <= target.ends_on
 			AND reserved.ends_on >= target.starts_on
 		GROUP BY m.id, t.id, t.name
@@ -602,23 +666,26 @@ func (s *Store) ListAvailability(ctx context.Context, eventID string) ([]domain.
 }
 
 func (s *Store) ListPackingLines(ctx context.Context, eventID string) ([]domain.PackingLine, error) {
-	rows, err := s.db.Query(ctx, `
-		SELECT pl.id::text, m.id::text, m.name, m.sku, COALESCE(t.name, ''), pl.quantity,
+	rows, err := s.db.Query(ctx, eventMaterialRequirementsCTE+`
+		SELECT COALESCE(pl.id::text, ''), m.id::text, m.name, m.sku, COALESCE(t.name, ''),
+		       current.quantity::int,
+		       COALESCE(pl.quantity, 0)::int AS direct_quantity,
 		       GREATEST(0, m.total_quantity - COALESCE((
 		           SELECT SUM(other.quantity)
-		           FROM packing_list_lines other
+		           FROM event_material_requirements other
 		           JOIN events other_event ON other_event.id = other.event_id
-		           JOIN events current_event ON current_event.id = pl.event_id
 		           WHERE other.material_id = m.id
 		             AND other_event.status = 'confirmed'
-		             AND other_event.starts_on <= current_event.ends_on
-		             AND other_event.ends_on >= current_event.starts_on
-		             AND other.event_id <> current_event.id
+		             AND other_event.ends_on >= CURRENT_DATE
+		             AND other_event.starts_on <= target.ends_on
+		             AND other_event.ends_on >= target.starts_on
 		       ), 0))::int AS available
-		FROM packing_list_lines pl
-		JOIN materials m ON m.id = pl.material_id
+		FROM events target
+		JOIN event_material_requirements current ON current.event_id = target.id
+		JOIN materials m ON m.id = current.material_id
 		LEFT JOIN material_tags t ON t.id = m.tag_id
-		WHERE pl.event_id = $1
+		LEFT JOIN packing_list_lines pl ON pl.event_id = target.id AND pl.material_id = m.id
+		WHERE target.id = $1 AND target.status = 'confirmed'
 		ORDER BY m.name`, eventID)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -630,7 +697,7 @@ func (s *Store) ListPackingLines(ctx context.Context, eventID string) ([]domain.
 	lines := make([]domain.PackingLine, 0)
 	for rows.Next() {
 		var line domain.PackingLine
-		if err := rows.Scan(&line.ID, &line.MaterialID, &line.MaterialName, &line.SKU, &line.Tag, &line.Quantity, &line.Available); err != nil {
+		if err := rows.Scan(&line.ID, &line.MaterialID, &line.MaterialName, &line.SKU, &line.Tag, &line.Quantity, &line.DirectQuantity, &line.Available); err != nil {
 			return nil, err
 		}
 		lines = append(lines, line)
@@ -638,57 +705,27 @@ func (s *Store) ListPackingLines(ctx context.Context, eventID string) ([]domain.
 	return lines, rows.Err()
 }
 
-func (s *Store) AddPackingLine(ctx context.Context, eventID, materialID string, quantity int) (domain.PackingLine, error) {
+func (s *Store) AddPackingLine(ctx context.Context, eventID, materialID string, quantity int, resolution domain.ConflictResolution) (domain.PackingLine, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return domain.PackingLine{}, err
 	}
 	defer tx.Rollback(ctx)
 
-	var eventStart, eventEnd time.Time
-	err = tx.QueryRow(ctx, `SELECT starts_on, ends_on FROM events WHERE id = $1 AND status = 'confirmed' FOR UPDATE`, eventID).Scan(&eventStart, &eventEnd)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.PackingLine{}, domain.ErrNotFound
-	}
-	if err != nil {
+	if err := s.checkAndResolveMaterialDeltas(ctx, tx, []materialDelta{{eventID: eventID, materialID: materialID, quantity: quantity}}, resolution); err != nil {
 		return domain.PackingLine{}, err
 	}
-
-	var total int
-	var name, sku, materialTag string
-	err = tx.QueryRow(ctx, `
-		SELECT m.total_quantity, m.name, m.sku, COALESCE(t.name, '')
-		FROM materials m
-		LEFT JOIN material_tags t ON t.id = m.tag_id
-		WHERE m.id = $1
-		FOR UPDATE OF m`, materialID).Scan(&total, &name, &sku, &materialTag)
-	if errors.Is(err, pgx.ErrNoRows) {
-		return domain.PackingLine{}, domain.ErrNotFound
-	}
+	stock, err := s.eventMaterialStock(ctx, tx, eventID, materialID)
 	if err != nil {
 		return domain.PackingLine{}, err
-	}
-	var reserved int
-	err = tx.QueryRow(ctx, `
-		SELECT COALESCE(SUM(pl.quantity), 0)::int
-		FROM packing_list_lines pl
-		JOIN events e ON e.id = pl.event_id
-		WHERE pl.material_id = $1
-		  AND e.status = 'confirmed' AND e.starts_on <= $3 AND e.ends_on >= $2`,
-		materialID, eventStart, eventEnd).Scan(&reserved)
-	if err != nil {
-		return domain.PackingLine{}, err
-	}
-	if reserved > total || quantity > total-reserved {
-		return domain.PackingLine{}, domain.ErrConflict
 	}
 	var line domain.PackingLine
 	line.MaterialID = materialID
-	line.MaterialName = name
-	line.SKU = sku
-	line.Tag = materialTag
+	line.MaterialName = stock.materialName
+	line.SKU = stock.sku
+	line.Tag = stock.tag
 	line.Quantity = quantity
-	line.Available = total - reserved
+	line.Available = stock.available
 	err = tx.QueryRow(ctx, `
 		INSERT INTO packing_list_lines (event_id, material_id, quantity)
 		VALUES ($1, $2, $3)
@@ -714,6 +751,540 @@ func (s *Store) RemovePackingLine(ctx context.Context, eventID, lineID string) e
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+type materialDelta struct {
+	eventID    string
+	materialID string
+	quantity   int
+}
+
+type eventMaterialStock struct {
+	eventName    string
+	materialName string
+	sku          string
+	tag          string
+	total        int
+	available    int
+}
+
+func (s *Store) eventMaterialStock(ctx context.Context, tx pgx.Tx, eventID, materialID string) (eventMaterialStock, error) {
+	var stock eventMaterialStock
+	err := tx.QueryRow(ctx, eventMaterialRequirementsCTE+`
+		SELECT e.name, m.name, m.sku, COALESCE(t.name, ''), m.total_quantity,
+		       GREATEST(0, m.total_quantity - COALESCE((
+		           SELECT SUM(req.quantity)
+		           FROM event_material_requirements req
+		           JOIN events reserved ON reserved.id = req.event_id
+		           WHERE req.material_id = m.id
+		             AND reserved.status = 'confirmed'
+		             AND reserved.ends_on >= CURRENT_DATE
+		             AND reserved.starts_on <= e.ends_on
+		             AND reserved.ends_on >= e.starts_on
+		       ), 0))::int
+		FROM events e
+		JOIN materials m ON m.id = $2::uuid
+		LEFT JOIN material_tags t ON t.id = m.tag_id
+		WHERE e.id = $1::uuid AND e.status = 'confirmed'`, eventID, materialID,
+	).Scan(&stock.eventName, &stock.materialName, &stock.sku, &stock.tag, &stock.total, &stock.available)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return eventMaterialStock{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return eventMaterialStock{}, fmt.Errorf("calculate event material availability: %w", err)
+	}
+	return stock, nil
+}
+
+func (s *Store) directBookingsForConflict(ctx context.Context, tx pgx.Tx, eventID, materialID string, lineIDs []string) ([]domain.DirectBooking, error) {
+	query := `
+		SELECT pl.id::text, e.id::text, e.name, pl.quantity
+		FROM packing_list_lines pl
+		JOIN events e ON e.id = pl.event_id
+		JOIN events target ON target.id = $1::uuid
+		WHERE pl.material_id = $2::uuid
+		  AND e.id <> target.id
+		  AND e.status = 'confirmed' AND e.ends_on >= CURRENT_DATE
+		  AND e.starts_on <= target.ends_on AND e.ends_on >= target.starts_on`
+	args := []any{eventID, materialID}
+	if lineIDs != nil {
+		query += ` AND pl.id::text = ANY($3::text[])`
+		args = append(args, lineIDs)
+	}
+	query += ` ORDER BY e.starts_on, e.id, pl.id`
+	rows, err := tx.Query(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	bookings := make([]domain.DirectBooking, 0)
+	for rows.Next() {
+		var booking domain.DirectBooking
+		if err := rows.Scan(&booking.PackingLineID, &booking.EventID, &booking.EventName, &booking.Quantity); err != nil {
+			return nil, err
+		}
+		bookings = append(bookings, booking)
+	}
+	return bookings, rows.Err()
+}
+
+func (s *Store) stockConflicts(ctx context.Context, tx pgx.Tx, deltas []materialDelta) ([]domain.StockConflict, error) {
+	conflicts := make([]domain.StockConflict, 0)
+	for _, delta := range deltas {
+		if delta.quantity <= 0 {
+			continue
+		}
+		stock, err := s.eventMaterialStock(ctx, tx, delta.eventID, delta.materialID)
+		if err != nil {
+			return nil, err
+		}
+		missing := stockShortfall(delta.quantity, stock.available)
+		if missing == 0 {
+			continue
+		}
+		bookings, err := s.directBookingsForConflict(ctx, tx, delta.eventID, delta.materialID, nil)
+		if err != nil {
+			return nil, err
+		}
+		conflicts = append(conflicts, domain.StockConflict{
+			EventID: delta.eventID, EventName: stock.eventName,
+			MaterialID: delta.materialID, MaterialName: stock.materialName,
+			Needed: delta.quantity, Available: stock.available, Missing: missing,
+			DirectIndividualBooking: len(bookings) != 0, DirectBookings: bookings,
+		})
+	}
+	return conflicts, nil
+}
+
+func (s *Store) checkAndResolveMaterialDeltas(ctx context.Context, tx pgx.Tx, deltas []materialDelta, resolution domain.ConflictResolution) error {
+	combined := make(map[string]materialDelta)
+	for _, delta := range deltas {
+		if delta.eventID == "" || delta.materialID == "" {
+			return domain.ErrInvalidInput
+		}
+		key := delta.eventID + ":" + delta.materialID
+		current := combined[key]
+		current.eventID = delta.eventID
+		current.materialID = delta.materialID
+		current.quantity += delta.quantity
+		combined[key] = current
+	}
+	deltas = deltas[:0]
+	for _, delta := range combined {
+		if delta.quantity > 0 {
+			deltas = append(deltas, delta)
+		}
+	}
+	sort.Slice(deltas, func(i, j int) bool {
+		if deltas[i].eventID == deltas[j].eventID {
+			return deltas[i].materialID < deltas[j].materialID
+		}
+		return deltas[i].eventID < deltas[j].eventID
+	})
+	if len(deltas) == 0 {
+		return nil
+	}
+
+	materialIDs := make([]string, 0, len(deltas))
+	seenMaterials := make(map[string]struct{}, len(deltas))
+	for _, delta := range deltas {
+		if _, ok := seenMaterials[delta.materialID]; !ok {
+			seenMaterials[delta.materialID] = struct{}{}
+			materialIDs = append(materialIDs, delta.materialID)
+		}
+	}
+	sort.Strings(materialIDs)
+	for _, materialID := range materialIDs {
+		var lockedID string
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM materials WHERE id = $1::uuid FOR UPDATE`, materialID).Scan(&lockedID); errors.Is(err, pgx.ErrNoRows) {
+			return domain.ErrNotFound
+		} else if err != nil {
+			return fmt.Errorf("lock material stock: %w", err)
+		}
+	}
+
+	conflicts, err := s.stockConflicts(ctx, tx, deltas)
+	if err != nil || len(conflicts) == 0 {
+		return err
+	}
+	if resolution.Resolve != "remove_from_events" || len(resolution.PackingLineIDs) == 0 {
+		return &domain.StockConflictError{Conflicts: conflicts}
+	}
+
+	selected := make([]string, 0, len(resolution.PackingLineIDs))
+	seenLines := make(map[string]struct{}, len(resolution.PackingLineIDs))
+	for _, lineID := range resolution.PackingLineIDs {
+		lineID = strings.TrimSpace(lineID)
+		if lineID == "" {
+			continue
+		}
+		if _, ok := seenLines[lineID]; !ok {
+			seenLines[lineID] = struct{}{}
+			selected = append(selected, lineID)
+		}
+	}
+	if len(selected) == 0 {
+		return &domain.StockConflictError{Conflicts: conflicts}
+	}
+
+	for _, delta := range deltas {
+		stock, err := s.eventMaterialStock(ctx, tx, delta.eventID, delta.materialID)
+		if err != nil {
+			return err
+		}
+		missing := stockShortfall(delta.quantity, stock.available)
+		if missing <= 0 {
+			continue
+		}
+		bookings, err := s.directBookingsForConflict(ctx, tx, delta.eventID, delta.materialID, selected)
+		if err != nil {
+			return err
+		}
+		for _, booking := range bookings {
+			if missing <= 0 {
+				break
+			}
+			reduce := min(missing, booking.Quantity)
+			if reduce == booking.Quantity {
+				if _, err := tx.Exec(ctx, `DELETE FROM packing_list_lines WHERE id = $1::uuid`, booking.PackingLineID); err != nil {
+					return fmt.Errorf("remove conflicting event booking: %w", err)
+				}
+			} else if _, err := tx.Exec(ctx, `UPDATE packing_list_lines SET quantity = quantity - $2 WHERE id = $1::uuid`, booking.PackingLineID, reduce); err != nil {
+				return fmt.Errorf("reduce conflicting event booking: %w", err)
+			}
+			missing -= reduce
+		}
+		if missing > 0 {
+			return &domain.StockConflictError{Conflicts: conflicts}
+		}
+	}
+
+	conflicts, err = s.stockConflicts(ctx, tx, deltas)
+	if err != nil {
+		return err
+	}
+	if len(conflicts) != 0 {
+		return &domain.StockConflictError{Conflicts: conflicts}
+	}
+	return nil
+}
+
+func stockShortfall(needed, available int) int {
+	if needed <= available {
+		return 0
+	}
+	return needed - available
+}
+
+func (s *Store) caseMaterialDeltas(ctx context.Context, tx pgx.Tx, caseID, materialID string, quantity int, transfers map[string]int) ([]materialDelta, error) {
+	changes := map[string]int{caseID: quantity}
+	for sourceCaseID, transferQuantity := range transfers {
+		changes[sourceCaseID] -= transferQuantity
+	}
+	eventChanges := make(map[string]int)
+	for changedCaseID, quantityDelta := range changes {
+		rows, err := tx.Query(ctx, `
+			SELECT ec.event_id::text, (ec.quantity::bigint * $2::bigint)::int
+			FROM event_cases ec
+			JOIN events e ON e.id = ec.event_id
+			WHERE ec.case_id = $1::uuid AND e.status = 'confirmed' AND e.ends_on >= CURRENT_DATE
+			UNION ALL
+			SELECT es.event_id::text, (es.quantity::bigint * si.quantity::bigint * $2::bigint)::int
+			FROM event_sets es
+			JOIN set_items si ON si.set_id = es.set_id AND si.item_type = 'case' AND si.case_id = $1::uuid
+			JOIN events e ON e.id = es.event_id
+			WHERE e.status = 'confirmed' AND e.ends_on >= CURRENT_DATE
+		`, changedCaseID, quantityDelta)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var eventID string
+			var delta int
+			if err := rows.Scan(&eventID, &delta); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			eventChanges[eventID] += delta
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return nil, err
+		}
+		rows.Close()
+	}
+	deltas := make([]materialDelta, 0, len(eventChanges))
+	for eventID, delta := range eventChanges {
+		deltas = append(deltas, materialDelta{eventID: eventID, materialID: materialID, quantity: delta})
+	}
+	return deltas, nil
+}
+
+func (s *Store) setItemDeltas(ctx context.Context, tx pgx.Tx, setID, itemType, refID string, quantity int) ([]materialDelta, error) {
+	query := `
+		SELECT es.event_id::text, $2::uuid::text, (es.quantity::bigint * $3::bigint)::int
+		FROM event_sets es
+		JOIN events e ON e.id = es.event_id
+		WHERE es.set_id = $1::uuid AND e.status = 'confirmed' AND e.ends_on >= CURRENT_DATE`
+	if itemType == "case" {
+		query = `
+			SELECT es.event_id::text, cm.material_id::text,
+			       (es.quantity::bigint * $3::bigint * cm.quantity::bigint)::int
+			FROM event_sets es
+			JOIN case_materials cm ON cm.case_id = $2::uuid
+			JOIN events e ON e.id = es.event_id
+			WHERE es.set_id = $1::uuid AND e.status = 'confirmed' AND e.ends_on >= CURRENT_DATE`
+	}
+	rows, err := tx.Query(ctx, query, setID, refID, quantity)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	deltas := make([]materialDelta, 0)
+	for rows.Next() {
+		var delta materialDelta
+		if err := rows.Scan(&delta.eventID, &delta.materialID, &delta.quantity); err != nil {
+			return nil, err
+		}
+		deltas = append(deltas, delta)
+	}
+	return deltas, rows.Err()
+}
+
+func (s *Store) eventSetMaterialDeltas(ctx context.Context, tx pgx.Tx, setID string, quantity int) ([]materialDelta, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT material_id::text, SUM(quantity)::int
+		FROM (
+			SELECT si.material_id, (si.quantity::bigint * $2::bigint) AS quantity
+			FROM set_items si
+			WHERE si.set_id = $1::uuid AND si.item_type = 'material'
+			UNION ALL
+			SELECT cm.material_id, (si.quantity::bigint * cm.quantity::bigint * $2::bigint)
+			FROM set_items si
+			JOIN case_materials cm ON cm.case_id = si.case_id
+			WHERE si.set_id = $1::uuid AND si.item_type = 'case'
+		) required
+		GROUP BY material_id`, setID, quantity)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	deltas := make([]materialDelta, 0)
+	for rows.Next() {
+		var materialID string
+		var required int
+		if err := rows.Scan(&materialID, &required); err != nil {
+			return nil, err
+		}
+		deltas = append(deltas, materialDelta{materialID: materialID, quantity: required})
+	}
+	return deltas, rows.Err()
+}
+
+func (s *Store) eventCaseMaterialDeltas(ctx context.Context, tx pgx.Tx, caseID string, quantity int) ([]materialDelta, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT material_id::text, SUM(quantity)::int
+		FROM (
+			SELECT cm.material_id, (cm.quantity::bigint * $2::bigint) AS quantity
+			FROM case_materials cm
+			WHERE cm.case_id = $1::uuid
+		) required
+		GROUP BY material_id`, caseID, quantity)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	deltas := make([]materialDelta, 0)
+	for rows.Next() {
+		var materialID string
+		var required int
+		if err := rows.Scan(&materialID, &required); err != nil {
+			return nil, err
+		}
+		deltas = append(deltas, materialDelta{materialID: materialID, quantity: required})
+	}
+	return deltas, rows.Err()
+}
+
+func (s *Store) ListEventSets(ctx context.Context, eventID string) ([]domain.EventSetAssignment, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT es.id::text, es.event_id::text, es.set_id::text, st.name, es.quantity
+		FROM event_sets es JOIN sets st ON st.id = es.set_id
+		WHERE es.event_id = $1::uuid ORDER BY st.name`, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	assignments := make([]domain.EventSetAssignment, 0)
+	for rows.Next() {
+		var assignment domain.EventSetAssignment
+		if err := rows.Scan(&assignment.ID, &assignment.EventID, &assignment.SetID, &assignment.SetName, &assignment.Quantity); err != nil {
+			return nil, err
+		}
+		assignments = append(assignments, assignment)
+	}
+	return assignments, rows.Err()
+}
+
+func (s *Store) AddEventSet(ctx context.Context, eventID, setID string, quantity int, resolution domain.ConflictResolution) (domain.EventSetAssignment, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.EventSetAssignment{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err := lockConfirmedEvent(ctx, tx, eventID); err != nil {
+		return domain.EventSetAssignment{}, err
+	}
+	var lockedSetID string
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM sets WHERE id = $1::uuid FOR UPDATE`, setID).Scan(&lockedSetID); errors.Is(err, pgx.ErrNoRows) {
+		return domain.EventSetAssignment{}, domain.ErrNotFound
+	} else if err != nil {
+		return domain.EventSetAssignment{}, err
+	}
+	caseRows, err := tx.Query(ctx, `
+		SELECT c.id::text
+		FROM set_items si JOIN cases c ON c.id = si.case_id
+		WHERE si.set_id = $1::uuid AND si.item_type = 'case'
+		ORDER BY c.id FOR UPDATE OF c`, setID)
+	if err != nil {
+		return domain.EventSetAssignment{}, err
+	}
+	for caseRows.Next() {
+		var caseID string
+		if err := caseRows.Scan(&caseID); err != nil {
+			caseRows.Close()
+			return domain.EventSetAssignment{}, err
+		}
+	}
+	if err := caseRows.Err(); err != nil {
+		caseRows.Close()
+		return domain.EventSetAssignment{}, err
+	}
+	caseRows.Close()
+	deltas, err := s.eventSetMaterialDeltas(ctx, tx, setID, quantity)
+	if err != nil {
+		return domain.EventSetAssignment{}, err
+	}
+	for i := range deltas {
+		deltas[i].eventID = eventID
+	}
+	if err := s.checkAndResolveMaterialDeltas(ctx, tx, deltas, resolution); err != nil {
+		return domain.EventSetAssignment{}, err
+	}
+	var assignment domain.EventSetAssignment
+	err = tx.QueryRow(ctx, `
+		INSERT INTO event_sets (event_id, set_id, quantity)
+		VALUES ($1::uuid, $2::uuid, $3)
+		ON CONFLICT (event_id, set_id)
+		DO UPDATE SET quantity = event_sets.quantity + EXCLUDED.quantity
+		RETURNING id::text, event_id::text, set_id::text, quantity`, eventID, setID, quantity,
+	).Scan(&assignment.ID, &assignment.EventID, &assignment.SetID, &assignment.Quantity)
+	if err != nil {
+		return domain.EventSetAssignment{}, err
+	}
+	if err := tx.QueryRow(ctx, `SELECT name FROM sets WHERE id = $1::uuid`, setID).Scan(&assignment.SetName); err != nil {
+		return domain.EventSetAssignment{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.EventSetAssignment{}, err
+	}
+	return assignment, nil
+}
+
+func (s *Store) RemoveEventSet(ctx context.Context, eventID, lineID string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM event_sets WHERE event_id = $1::uuid AND id = $2::uuid`, eventID, lineID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) ListEventCases(ctx context.Context, eventID string) ([]domain.EventCaseAssignment, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT ec.id::text, ec.event_id::text, ec.case_id::text, c.number, c.name, ec.quantity
+		FROM event_cases ec JOIN cases c ON c.id = ec.case_id
+		WHERE ec.event_id = $1::uuid ORDER BY c.number`, eventID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	assignments := make([]domain.EventCaseAssignment, 0)
+	for rows.Next() {
+		var assignment domain.EventCaseAssignment
+		if err := rows.Scan(&assignment.ID, &assignment.EventID, &assignment.CaseID, &assignment.Number, &assignment.Name, &assignment.Quantity); err != nil {
+			return nil, err
+		}
+		assignments = append(assignments, assignment)
+	}
+	return assignments, rows.Err()
+}
+
+func (s *Store) AddEventCase(ctx context.Context, eventID, caseID string, quantity int, resolution domain.ConflictResolution) (domain.EventCaseAssignment, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.EventCaseAssignment{}, err
+	}
+	defer tx.Rollback(ctx)
+	if err := lockConfirmedEvent(ctx, tx, eventID); err != nil {
+		return domain.EventCaseAssignment{}, err
+	}
+	var lockedCaseID string
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM cases WHERE id = $1::uuid FOR UPDATE`, caseID).Scan(&lockedCaseID); errors.Is(err, pgx.ErrNoRows) {
+		return domain.EventCaseAssignment{}, domain.ErrNotFound
+	} else if err != nil {
+		return domain.EventCaseAssignment{}, err
+	}
+	deltas, err := s.eventCaseMaterialDeltas(ctx, tx, caseID, quantity)
+	if err != nil {
+		return domain.EventCaseAssignment{}, err
+	}
+	for i := range deltas {
+		deltas[i].eventID = eventID
+	}
+	if err := s.checkAndResolveMaterialDeltas(ctx, tx, deltas, resolution); err != nil {
+		return domain.EventCaseAssignment{}, err
+	}
+	var assignment domain.EventCaseAssignment
+	err = tx.QueryRow(ctx, `
+		INSERT INTO event_cases (event_id, case_id, quantity)
+		VALUES ($1::uuid, $2::uuid, $3)
+		ON CONFLICT (event_id, case_id)
+		DO UPDATE SET quantity = event_cases.quantity + EXCLUDED.quantity
+		RETURNING id::text, event_id::text, case_id::text, quantity`, eventID, caseID, quantity,
+	).Scan(&assignment.ID, &assignment.EventID, &assignment.CaseID, &assignment.Quantity)
+	if err != nil {
+		return domain.EventCaseAssignment{}, err
+	}
+	if err := tx.QueryRow(ctx, `SELECT number, name FROM cases WHERE id = $1::uuid`, caseID).Scan(&assignment.Number, &assignment.Name); err != nil {
+		return domain.EventCaseAssignment{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.EventCaseAssignment{}, err
+	}
+	return assignment, nil
+}
+
+func (s *Store) RemoveEventCase(ctx context.Context, eventID, lineID string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM event_cases WHERE event_id = $1::uuid AND id = $2::uuid`, eventID, lineID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func lockConfirmedEvent(ctx context.Context, tx pgx.Tx, eventID string) error {
+	var id string
+	err := tx.QueryRow(ctx, `SELECT id::text FROM events WHERE id = $1::uuid AND status = 'confirmed' FOR UPDATE`, eventID).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.ErrNotFound
+	}
+	return err
 }
 
 func (s *Store) ListDocuments(ctx context.Context) ([]domain.Document, error) {
@@ -1512,4 +2083,210 @@ func mapUserWriteError(err error) error {
 		}
 	}
 	return err
+}
+
+func (s *Store) ListSets(ctx context.Context) ([]domain.Set, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT st.id::text, st.name, COUNT(si.id)::int AS item_count, st.created_at
+		FROM sets st
+		LEFT JOIN set_items si ON si.set_id = st.id
+		GROUP BY st.id, st.name, st.created_at
+		ORDER BY st.created_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	sets := make([]domain.Set, 0)
+	for rows.Next() {
+		var item domain.Set
+		if err := rows.Scan(&item.ID, &item.Name, &item.ItemCount, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		sets = append(sets, item)
+	}
+	return sets, rows.Err()
+}
+
+func (s *Store) CreateSet(ctx context.Context, name string) (domain.Set, error) {
+	var item domain.Set
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO sets (name) VALUES ($1)
+		RETURNING id::text, name, 0 AS item_count, created_at`,
+		name,
+	).Scan(&item.ID, &item.Name, &item.ItemCount, &item.CreatedAt)
+	if err != nil {
+		return domain.Set{}, fmt.Errorf("create set: %w", err)
+	}
+	return item, nil
+}
+
+func (s *Store) UpdateSet(ctx context.Context, id, name string) (domain.Set, error) {
+	var item domain.Set
+	err := s.db.QueryRow(ctx, `
+		UPDATE sets SET name = $2
+		WHERE id = $1::uuid
+		RETURNING id::text, name,
+			(SELECT COUNT(*)::int FROM set_items WHERE set_id = sets.id),
+			created_at`,
+		id, name,
+	).Scan(&item.ID, &item.Name, &item.ItemCount, &item.CreatedAt)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.Set{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.Set{}, fmt.Errorf("update set: %w", err)
+	}
+	return item, nil
+}
+
+func (s *Store) DeleteSet(ctx context.Context, id string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM sets WHERE id = $1::uuid`, id)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) ListSetItems(ctx context.Context, setID string) ([]domain.SetItem, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT si.id::text, si.set_id::text, si.item_type,
+		       COALESCE(c.id::text, ''), COALESCE(c.number, ''), COALESCE(c.name, ''),
+		       COALESCE(m.id::text, ''), COALESCE(m.name, ''),
+		       si.quantity
+		FROM set_items si
+		LEFT JOIN cases c ON c.id = si.case_id
+		LEFT JOIN materials m ON m.id = si.material_id
+		WHERE si.set_id = $1::uuid
+		ORDER BY si.created_at ASC`, setID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.SetItem, 0)
+	for rows.Next() {
+		var item domain.SetItem
+		if err := rows.Scan(
+			&item.ID, &item.SetID, &item.Type,
+			&item.CaseID, &item.CaseNumber, &item.CaseName,
+			&item.MaterialID, &item.MaterialName,
+			&item.Quantity,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) AddSetItem(ctx context.Context, setID, itemType, refID string, quantity int, resolution domain.ConflictResolution) (domain.SetItem, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.SetItem{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+
+	var lockedSetID string
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM sets WHERE id = $1::uuid FOR UPDATE`, setID).Scan(&lockedSetID); errors.Is(err, pgx.ErrNoRows) {
+		return domain.SetItem{}, domain.ErrNotFound
+	} else if err != nil {
+		return domain.SetItem{}, err
+	}
+
+	switch itemType {
+	case "case":
+		var caseID string
+		if err := tx.QueryRow(ctx, `SELECT id::text FROM cases WHERE id = $1::uuid FOR UPDATE`, refID).Scan(&caseID); errors.Is(err, pgx.ErrNoRows) {
+			return domain.SetItem{}, domain.ErrNotFound
+		} else if err != nil {
+			return domain.SetItem{}, err
+		}
+	case "material":
+		var refExists bool
+		if err := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM materials WHERE id = $1::uuid)`, refID).Scan(&refExists); err != nil {
+			return domain.SetItem{}, err
+		}
+		if !refExists {
+			return domain.SetItem{}, domain.ErrNotFound
+		}
+	default:
+		return domain.SetItem{}, domain.ErrInvalidInput
+	}
+
+	deltas, err := s.setItemDeltas(ctx, tx, setID, itemType, refID, quantity)
+	if err != nil {
+		return domain.SetItem{}, err
+	}
+	if err := s.checkAndResolveMaterialDeltas(ctx, tx, deltas, resolution); err != nil {
+		return domain.SetItem{}, err
+	}
+
+	var item domain.SetItem
+	switch itemType {
+	case "case":
+		var caseNumber, caseName string
+		err := tx.QueryRow(ctx, `SELECT number, name FROM cases WHERE id = $1::uuid`, refID).Scan(&caseNumber, &caseName)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.SetItem{}, domain.ErrNotFound
+		}
+		if err != nil {
+			return domain.SetItem{}, fmt.Errorf("load case: %w", err)
+		}
+		err = tx.QueryRow(ctx, `
+			INSERT INTO set_items (set_id, item_type, case_id, quantity)
+			VALUES ($1::uuid, 'case', $2::uuid, $3)
+			ON CONFLICT (set_id, case_id) WHERE item_type = 'case'
+			DO UPDATE SET quantity = set_items.quantity + EXCLUDED.quantity
+			RETURNING id::text, set_id::text, item_type, case_id::text, quantity`,
+			setID, refID, quantity,
+		).Scan(&item.ID, &item.SetID, &item.Type, &item.CaseID, &item.Quantity)
+		if err != nil {
+			return domain.SetItem{}, fmt.Errorf("add case to set: %w", err)
+		}
+		item.CaseNumber = caseNumber
+		item.CaseName = caseName
+
+	case "material":
+		var materialName string
+		err := tx.QueryRow(ctx, `SELECT name FROM materials WHERE id = $1::uuid`, refID).Scan(&materialName)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return domain.SetItem{}, domain.ErrNotFound
+		}
+		if err != nil {
+			return domain.SetItem{}, fmt.Errorf("load material: %w", err)
+		}
+		err = tx.QueryRow(ctx, `
+			INSERT INTO set_items (set_id, item_type, material_id, quantity)
+			VALUES ($1::uuid, 'material', $2::uuid, $3)
+			ON CONFLICT (set_id, material_id) WHERE item_type = 'material'
+			DO UPDATE SET quantity = set_items.quantity + EXCLUDED.quantity
+			RETURNING id::text, set_id::text, item_type, material_id::text, quantity`,
+			setID, refID, quantity,
+		).Scan(&item.ID, &item.SetID, &item.Type, &item.MaterialID, &item.Quantity)
+		if err != nil {
+			return domain.SetItem{}, fmt.Errorf("add material to set: %w", err)
+		}
+		item.MaterialName = materialName
+
+	default:
+		return domain.SetItem{}, domain.ErrInvalidInput
+	}
+
+	if err := tx.Commit(ctx); err != nil {
+		return domain.SetItem{}, err
+	}
+	return item, nil
+}
+
+func (s *Store) RemoveSetItem(ctx context.Context, setID, lineID string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM set_items WHERE set_id = $1::uuid AND id = $2::uuid`, setID, lineID)
+	if err != nil {
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
 }

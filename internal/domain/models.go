@@ -48,13 +48,63 @@ type Event struct {
 }
 
 type PackingLine struct {
-	ID           string `json:"id"`
-	MaterialID   string `json:"material_id"`
-	MaterialName string `json:"material_name"`
-	SKU          string `json:"sku"`
-	Tag          string `json:"tag"`
-	Quantity     int    `json:"quantity"`
-	Available    int    `json:"available"`
+	ID             string `json:"id"`
+	MaterialID     string `json:"material_id"`
+	MaterialName   string `json:"material_name"`
+	SKU            string `json:"sku"`
+	Tag            string `json:"tag"`
+	Quantity       int    `json:"quantity"`
+	DirectQuantity int    `json:"direct_quantity"`
+	Available      int    `json:"available"`
+}
+
+type EventSetAssignment struct {
+	ID       string `json:"id"`
+	EventID  string `json:"event_id"`
+	SetID    string `json:"set_id"`
+	SetName  string `json:"set_name"`
+	Quantity int    `json:"quantity"`
+}
+
+type EventCaseAssignment struct {
+	ID       string `json:"id"`
+	EventID  string `json:"event_id"`
+	CaseID   string `json:"case_id"`
+	Number   string `json:"number"`
+	Name     string `json:"name"`
+	Quantity int    `json:"quantity"`
+}
+
+type StockConflict struct {
+	EventID                 string          `json:"event_id"`
+	EventName               string          `json:"event_name"`
+	MaterialID              string          `json:"material_id"`
+	MaterialName            string          `json:"material_name"`
+	Needed                  int             `json:"needed"`
+	Available               int             `json:"available"`
+	Missing                 int             `json:"missing"`
+	DirectIndividualBooking bool            `json:"direct_individual_booking"`
+	DirectBookings          []DirectBooking `json:"direct_bookings"`
+}
+
+type DirectBooking struct {
+	PackingLineID string `json:"packing_line_id"`
+	EventID       string `json:"event_id"`
+	EventName     string `json:"event_name"`
+	Quantity      int    `json:"quantity"`
+}
+
+type ConflictResolution struct {
+	Resolve        string   `json:"resolve"`
+	PackingLineIDs []string `json:"packing_line_ids"`
+}
+
+type StockConflictError struct {
+	Conflicts []StockConflict
+}
+
+func (e *StockConflictError) Error() string {
+	return "requested change would overbook material"
 }
 
 type Tag struct {
@@ -144,6 +194,24 @@ type Dashboard struct {
 	UpcomingEvents int     `json:"upcoming_events"`
 	OpenQuotes     int     `json:"open_quotes"`
 	RecentEvents   []Event `json:"recent_events"`
+}
+type Set struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	ItemCount int       `json:"item_count"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+type SetItem struct {
+	ID           string `json:"id"`
+	SetID        string `json:"set_id"`
+	Type         string `json:"type"`
+	CaseID       string `json:"case_id,omitempty"`
+	CaseNumber   string `json:"case_number,omitempty"`
+	CaseName     string `json:"case_name,omitempty"`
+	MaterialID   string `json:"material_id,omitempty"`
+	MaterialName string `json:"material_name,omitempty"`
+	Quantity     int    `json:"quantity"`
 }
 
 func CalculateTaxCents(netCents int64, rateBPS int) int64 {

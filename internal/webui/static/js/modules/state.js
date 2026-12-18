@@ -10,10 +10,13 @@ const state = {
   selectedEvent: null,
   selectedCase: null,
   selectedCaseMaterialID: null,
+  selectedSet: null,
+  selectedSetItem: null,
   filter: "",
   tagFilter: "",
   caseMaterialSearch: "",
   eventMaterialSearch: "",
+  sets: [],
   caseShowAssigned: document.cookie.split("; ").some((c) => c === "eventkit_case_show_assigned=true"),
   materialTab: "materials",
   readNotifications: new Set()
@@ -23,6 +26,7 @@ const titles = {
   dashboard: ["Overview", "Here’s your event operation at a glance."],
   materials: ["Materials", "Keep track of your rental inventory and availability."],
   cases: ["Cases", "Manage transport and storage cases with 6-digit IDs."],
+  sets: ["Sets", "Bundle cases and individual materials under one name"],
   events: ["Events & packing", "Plan upcoming jobs and build the packing lists."],
   documents: ["Quotes & invoices", "Create customer documents and export UBL XML."],
   users: ["User management", "Create and update normal user accounts."]
@@ -55,17 +59,19 @@ function toast(message, error = false) {
 }
 
 async function loadCommon() {
-  const [materials, events, documents, tags, cases] = await Promise.all([
+  const [materials, events, documents, tags, cases, sets] = await Promise.all([
     api("/api/materials"),
     api("/api/events"),
     api("/api/documents"),
     api("/api/tags"),
-    api("/api/cases")
+    api("/api/cases"),
+    api("/api/sets")
   ]);
   state.materials = materials;
   state.events = events;
   state.documents = documents;
   state.tags = tags;
   state.cases = cases;
+  state.sets = sets;
   updateNotifications();
 }

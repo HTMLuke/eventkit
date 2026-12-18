@@ -1,7 +1,25 @@
 function renderCases() {
+  const query = (state.filter || "").trim().toLowerCase();
+  const rows = state.cases.filter((c) => !query || `#${c.number} ${c.name || ""}`.toLowerCase().includes(query));
+
   $("#content").innerHTML = `<section class="panel">
-    <div class="panel-header"><div><div class="panel-title">Cases</div><div class="panel-subtitle">${state.cases.length} case${state.cases.length === 1 ? "" : "s"} · click a case to manage its materials</div></div></div>
-    ${state.cases.length ? `<div class="table-wrap"><table><thead><tr><th>Case #</th><th>Name</th><th></th></tr></thead><tbody>${state.cases.map((c) => `<tr style="cursor:pointer" data-action="open-case" data-id="${escapeHTML(c.id)}"><td><strong>#${escapeHTML(c.number)}</strong></td><td>${c.name ? escapeHTML(c.name) : `<span class="muted">Unnamed</span>`}</td><td><div class="table-actions"><button type="button" class="button button-secondary button-small" data-action="edit-case" data-id="${escapeHTML(c.id)}">Rename</button><button type="button" class="delete-button" aria-label="Remove case ${escapeHTML(c.number)}" data-action="delete-case" data-id="${escapeHTML(c.id)}">Remove</button></div></td></tr>`).join("")}</tbody></table></div>` : emptyState("No cases yet", "Create a case to get a randomly generated 6-digit ID.", "New case", "add-case")}
+    <div class="panel-header">
+      <div>
+        <div class="panel-title">Cases <span class="nav-count">(${state.cases.length})</span></div>
+        <div class="panel-subtitle">${state.cases.length} case${state.cases.length === 1 ? "" : "s"} · click a case to manage its materials</div>
+      </div>
+      <div class="section-tools">
+        <input class="search-box" placeholder="⌕  Search cases..." value="${escapeHTML(state.filter || "")}" data-action="set-filter">
+      </div>
+    </div>
+    ${rows.length
+      ? `<div class="table-wrap"><table><thead><tr><th>Case #</th><th>Name</th><th></th></tr></thead><tbody>${rows.map((c) => `<tr style="cursor:pointer" data-action="open-case" data-id="${escapeHTML(c.id)}"><td><strong>#${escapeHTML(c.number)}</strong></td><td>${c.name ? escapeHTML(c.name) : `<span class="muted">Unnamed</span>`}</td><td><div class="table-actions"><button type="button" class="button button-secondary button-small" data-action="edit-case" data-id="${escapeHTML(c.id)}">Rename</button><button type="button" class="delete-button" aria-label="Remove case ${escapeHTML(c.number)}" data-action="delete-case" data-id="${escapeHTML(c.id)}">Remove</button></div></td></tr>`).join("")}</tbody></table></div>`
+      : emptyState(
+          query ? "No matching cases" : "No cases yet",
+          query ? "Try another search or create a case." : "Create a case to get a randomly generated 6-digit ID.",
+          "New case",
+          "add-case"
+        )}
   </section>`;
 }
 
@@ -41,13 +59,20 @@ async function renderCaseDetail() {
 
   const renderPicker = () => {
     const query = state.caseMaterialSearch.trim().toLowerCase();
+    const hasQuery = query.length > 0;
     const list = state.materials.filter((m) => {
-      const matches = !query || `${m.name} ${m.sku} ${m.tag || ""}`.toLowerCase().includes(query);
+      const matches = !hasQuery || `${m.name} ${m.sku} ${m.tag || ""}`.toLowerCase().includes(query);
       if (!matches) return false;
+      const inThisCase = (m.cases || []).find((existing) => existing.id === c.id)?.quantity || 0;
+      const maxAdd = Math.max(0, m.total_quantity - inThisCase);
       const unassigned = unassignedStock(m);
       const otherCases = (m.cases || []).filter((existing) => existing.id !== c.id);
+
+      if (maxAdd <= 0) {
+        return hasQuery;
+      }
       if (unassigned <= 0 && otherCases.length === 0) return false;
-      if (unassigned <= 0 && !state.caseShowAssigned && !query) return false;
+      if (unassigned <= 0 && !state.caseShowAssigned && !hasQuery) return false;
       return true;
     });
     const picker = $("#case-material-picker");
@@ -59,16 +84,20 @@ async function renderCaseDetail() {
       const unassigned = unassignedStock(m);
       const inThisCase = (m.cases || []).find((existing) => existing.id === c.id)?.quantity || 0;
       const maxAdd = Math.max(0, m.total_quantity - inThisCase);
+      const isMaxedOut = maxAdd <= 0;
       const otherCases = (m.cases || []).filter((existing) => existing.id !== c.id);
       const badges = otherCases.map((other) => `<span class="badge">In #${escapeHTML(other.number)} (${other.quantity})</span>`).join(" ");
-      return `<div class="case-picker-row">
+      return `<div class="case-picker-row"${isMaxedOut ? ` style="opacity:0.65"` : ""}>
         <div style="min-width:0;flex:1">
           <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(m.name)}</div>
-          <div style="font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="muted">${escapeHTML(m.sku)} · ${unassigned} in single storage</span>${badges}</div>
+          <div style="font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="muted">${escapeHTML(m.sku)} · ${unassigned} in single storage</span>${isMaxedOut ? `<span class="badge">Added (${inThisCase})</span>` : ""}${badges}</div>
         </div>
         <div class="case-picker-controls">
-          <input type="number" min="1" max="${maxAdd}" value="${maxAdd > 0 ? 1 : 0}" ${maxAdd <= 0 ? "disabled" : ""} data-qty-for="${escapeHTML(m.id)}" style="width:64px;padding:4px 6px">
-          <button type="button" class="button button-primary button-small" ${maxAdd <= 0 ? "disabled" : ""} data-action="quick-add-case-material" data-id="${escapeHTML(m.id)}">Add</button>
+          ${isMaxedOut
+            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Added</button>`
+            : `<input type="number" min="1" max="${maxAdd}" value="1" data-qty-for="${escapeHTML(m.id)}" style="width:64px;padding:4px 6px">
+               <button type="button" class="button button-primary button-small" data-action="quick-add-case-material" data-id="${escapeHTML(m.id)}">Add</button>`
+          }
         </div>
       </div>`;
     }).join("");
@@ -163,15 +192,7 @@ function openAddCaseMaterialModal() {
         openMoveCaseMaterialModal(material, otherCase, quantity);
         return;
       }
-      try {
-        await api(`/api/cases/${c.id}/materials`, { method: "POST", body: JSON.stringify({ material_id: data.material_id, quantity, move: false }) });
-        toast("Material added to case");
-        closeModal();
-        await loadCommon();
-        await renderPage();
-      } catch (error) {
-        toast(error.message, true);
-      }
+      await postCaseMaterial(c.id, { material_id: data.material_id, quantity, transfers: [] }, "Material added to case");
     }
   );
 }
@@ -187,15 +208,11 @@ function openMoveCaseMaterialModal(material, fromCase, quantity) {
     "Move to this case",
     async (event) => {
       event.preventDefault();
-      try {
-        await api(`/api/cases/${target.id}/materials`, { method: "POST", body: JSON.stringify({ material_id: material.id, quantity, move: true }) });
-        toast(`Moved ${material.name} to Case #${target.number}`);
-        closeModal();
-        await loadCommon();
-        await renderPage();
-      } catch (error) {
-        toast(error.message, true);
-      }
+      await postCaseMaterial(target.id, {
+        material_id: material.id,
+        quantity,
+        transfers: [{ case_id: fromCase.id, quantity }]
+      }, `Moved ${material.name} to Case #${target.number}`);
     }
   );
 }
@@ -230,14 +247,7 @@ async function quickAddCaseMaterial(materialID) {
   const quantity = Math.max(1, Number(qtyInput?.value || 1));
   const unassigned = unassignedStock(material);
   if (quantity <= unassigned) {
-    try {
-      await api(`/api/cases/${c.id}/materials`, { method: "POST", body: JSON.stringify({ material_id: materialID, quantity, transfers: [] }) });
-      toast("Material added to case");
-      await loadCommon();
-      await renderPage();
-    } catch (error) {
-      toast(error.message, true);
-    }
+    await postCaseMaterial(c.id, { material_id: materialID, quantity, transfers: [] }, "Material added to case");
     return;
   }
   const needed = quantity - unassigned;
@@ -285,15 +295,7 @@ function openTransferCaseMaterialModal(material, totalQuantity, unassigned, need
         toast(`Please select exactly ${needed} unit(s) to transfer (currently ${sum}).`, true);
         return;
       }
-      try {
-        await api(`/api/cases/${target.id}/materials`, { method: "POST", body: JSON.stringify({ material_id: material.id, quantity: totalQuantity, transfers }) });
-        toast(`Added ${totalQuantity} × ${material.name} to Case #${target.number}`);
-        closeModal();
-        await loadCommon();
-        await renderPage();
-      } catch (error) {
-        toast(error.message, true);
-      }
+      await postCaseMaterial(target.id, { material_id: material.id, quantity: totalQuantity, transfers }, `Added ${totalQuantity} × ${material.name} to Case #${target.number}`);
     }
   );
   const transferInputs = [...document.querySelectorAll("#modal-form [data-transfer-case]")];
@@ -315,4 +317,19 @@ function openTransferCaseMaterialModal(material, totalQuantity, unassigned, need
     if (rem) rem.textContent = `Remaining to select: ${Math.max(0, needed - totalSelected)}`;
   };
   transferInputs.forEach((el) => el.addEventListener("input", () => syncTransferLimits(el)));
+}
+
+async function postCaseMaterial(caseID, body, successMessage) {
+  const url = `/api/cases/${caseID}/materials`;
+  try {
+    await api(url, { method: "POST", body: JSON.stringify(body) });
+    toast(successMessage);
+    closeModal();
+    await loadCommon();
+    await renderPage();
+  } catch (error) {
+    handleStockMutationError(error, "Move to Case", async (resolution) => {
+      await api(url, { method: "POST", body: JSON.stringify({ ...body, ...resolution }) });
+    }, successMessage);
+  }
 }

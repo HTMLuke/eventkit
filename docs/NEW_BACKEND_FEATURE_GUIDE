@@ -1,0 +1,90 @@
+# Backend Feature Guide (Eventkit)
+
+This guide documents the standardized workflow for implementing a new backend feature—including database migration, domain model, repository, Postgres store, service, HTTP controller, wiring, and frontend integration—in **Eventkit**.
+
+---
+
+## 1. Architecture Overview (Bottom to Top)
+
+1. **Database Migration (`internal/postgres/migrations/`)** – Create tables, indexes, and constraints (applied automatically on startup via `store.migrate`).
+2. **Domain (`internal/domain/models.go`)** – Define domain structs and sentinel errors (`Err...`).
+3. **Repository Interface (`internal/repository/repository.go`)** – Define the data access interface and embed it in `Store`.
+4. **Postgres Store (`internal/postgres/store.go`)** – Implement SQL queries, transactions (`pgx.Tx`), and error mappings (`domain.ErrNotFound`, `domain.ErrAlreadyExists`, `domain.ErrInvalidInput`, etc.).
+5. **Service (`internal/service/<feature>_service.go`)** – Handle input trimming/normalization, validation, and business logic.
+6. **HTTP Controller (`internal/httpapi/<feature>_controller.go`)** – Register routes, decode request bodies (`decodeBody`), and write responses via `respond(...)`.
+7. **Wiring (`main.go`)** – Instantiate the service and controller and pass them into `httpapi.NewRouter(...)` (`router.go` automatically registers every `Controller`).
+8. **Frontend (`webui/static/js/...`)** – Add initial state, fetch data in `loadCommon()`, render views, and wire `data-action` handlers in the central click listener.
+
+---
+
+## 2. Step-by-Step Instructions
+
+### Step 1: Create a SQL Migration
+* **File:** `internal/postgres/migrations/<NNN>_<feature>.sql` (sequential numbering, e.g., `014_sets.sql`).
+* **What goes in it:**
+  * `CREATE TABLE IF NOT EXISTS ...` with UUID primary keys (`gen_random_uuid()`), `NOT NULL`, sensible defaults, and `TIMESTAMPTZ NOT NULL DEFAULT now()`.
+  * Foreign keys (`REFERENCES ... ON DELETE CASCADE` or `RESTRICT` depending on domain rules).
+  * `CHECK` constraints and unique/partial indexes (`CREATE UNIQUE INDEX IF NOT EXISTS ...`) to enforce data integrity.
+
+### Step 2: Define Domain Models & Errors
+* **File:** `internal/domain/models.go`
+* **What goes in it:**
+  * `type <Feature> struct` with explicit Go types and `json:"..."` tags (using `omitempty` on optional fields where appropriate).
+  * Any new domain sentinel errors in `var (...)` so `httpapi.respond(...)` maps them cleanly to HTTP status codes.
+
+### Step 3: Define the Repository Interface
+* **File:** `internal/repository/repository.go`
+* **What goes in it:**
+  * `type <Feature>Repository interface { ... }` with `context.Context` as the first parameter of every method.
+  * Embed `<Feature>Repository` in `type Store interface` so `*postgres.Store` satisfies `repository.Store` (`var _ repository.Store = (*Store)(nil)`).
+
+### Step 4: Implement the Postgres Store
+* **File:** `internal/postgres/store.go`
+* **What goes in it:**
+  * Methods on `*Store` matching `<Feature>Repository`.
+  * Cast UUIDs with `::text` in `SELECT` / `RETURNING` when the domain struct uses `string`.
+  * Initialize empty slices with `make([]domain.<Type>, 0)` so JSON encodes as `[]` rather than `null`.
+  * Wrap multi-step writes or dependent checks in a transaction (`s.db.Begin(ctx)` + `defer func() { _ = tx.Rollback(ctx) }()` + `tx.Commit(ctx)`).
+  * Map `pgx.ErrNoRows` and Postgres error codes (`pgconn.PgError`) to `domain.ErrNotFound`, `domain.ErrAlreadyExists`, `domain.ErrInvalidInput`, etc.
+
+### Step 5: Create the Service Layer
+* **File:** `internal/service/<feature>_service.go`
+* **What goes in it:**
+  * Exported interface `type <Feature>Service interface { ... }` and unexported implementation `type <feature>Service struct { repository repository.<Feature>Repository }`.
+  * Constructor `New<Feature>Service(repo repository.<Feature>Repository) <Feature>Service`.
+  * Input validation (`strings.TrimSpace`, required fields, max lengths, numeric bounds) before calling the repository—returning `domain.ErrInvalidInput` when invalid.
+
+### Step 6: Create the HTTP Controller
+* **File:** `internal/httpapi/<feature>_controller.go`
+* **What goes in it:**
+  * Struct `type <Feature>Controller struct { service service.<Feature>Service; logger *slog.Logger }` and `New<Feature>Controller(...)`.
+  * `RegisterRoutes(mux *http.ServeMux)` using Go 1.22+ method/path patterns (`GET /api/...`, `POST /api/...`, `PUT /api/.../{id}`, `DELETE /api/.../{id}`).
+  * Request decoding via `decodeBody(w, r, &input)` (enforces body size limit, valid JSON, disallowed unknown fields, and a single JSON value).
+  * Responses via `respond(c.logger, w, result, err, http.StatusOK | http.StatusCreated)`, or `w.WriteHeader(http.StatusNoContent)` on successful `DELETE`.
+
+### Step 7: Wire Up in `main.go`
+* **File:** `main.go`
+* **What goes in it:**
+  * Inside `run(...)`, add the new controller and service to `httpapi.NewRouter(...)`:
+    ```go
+    httpapi.New<Feature>Controller(service.New<Feature>Service(store), logger),
+    ```
+* **Note on `router.go`:** `NewRouter` loops over all variadic `Controller` arguments and calls `RegisterRoutes(mux)`, so changes there are usually unnecessary.
+
+### Step 8: Connect the Frontend
+* **Files:** `webui/static/js/modules/state.js`, `webui/static/js/modules/<feature>.js`, `webui/static/js/app.js`, `webui/index.html`
+* **What goes in it:**
+  * Add initial state (`<feature>: []`, `selected<Feature>: null`, filter/search fields) in `state.js`.
+  * Load data via `api("/api/...")` inside `loadCommon()`.
+  * Include `<script src="/js/modules/<feature>.js" defer></script>` in `webui/index.html`.
+  * Add page title/subtitle to `titles`, update `renderPage()` and `headingButtons()`, and handle `data-action` cases in the central click listener in `app.js`.
+
+---
+
+## 3. Pre-Commit Checklist
+
+- [ ] Migration is idempotent (`IF NOT EXISTS`) and uses the next sequence number.
+- [ ] Every method in `<Feature>Repository` is implemented on `*postgres.Store`.
+- [ ] Domain errors (`domain.Err...`) are returned for expected failures rather than leaking raw SQL/driver errors.
+- [ ] `New<Feature>Controller(service.New<Feature>Service(store), logger)` is registered in `main.go`.
+- [ ] `go test ./...` and `go build ./...` pass cleanly.

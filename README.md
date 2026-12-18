@@ -30,7 +30,8 @@ PostgreSQL's host port is published only on `127.0.0.1`, not on any network inte
 
 - Inventory management with stock count, daily rate, and availability today.
 - Material tags managed separately and reusable for material classification and invoice grouping.
-- Events with date range, customer/organiser and venue; packing lists reserve materials across overlapping event dates. Requests that exceed stock are rejected.
+- Cases store material quantities, and Sets dynamically bundle cases and individual materials.
+- Events with date range, customer/organiser and venue; packing lists can reserve materials directly or through Cases and Sets. Requirements are flattened dynamically across overlapping event dates. Stock conflicts return affected events and can be resolved by reducing explicitly selected individual event bookings.
 - Quote and invoice records with customer/address details, line items and VAT rates.
 - Create event-linked invoices from packing lists using each material's daily rate and the event duration.
 - Downloadable UBL 2.1 XML for invoices and quotes.
@@ -57,6 +58,12 @@ Removing an event also removes its packing-list lines but keeps linked documents
 - `GET /api/events/{eventID}/availability`
 - `GET|POST /api/events/{eventID}/packing-list`
 - `DELETE /api/events/{eventID}/packing-list/{lineID}`
+- `GET|POST /api/events/{eventID}/sets`, `DELETE /api/events/{eventID}/sets/{lineID}`
+- `GET|POST /api/events/{eventID}/cases`, `DELETE /api/events/{eventID}/cases/{lineID}`
+- `GET|POST /api/cases`, `PUT|DELETE /api/cases/{id}`, `GET|POST /api/cases/{id}/materials`
+- `DELETE /api/cases/{id}/materials/{lineID}`
+- `GET|POST /api/sets`, `PUT|DELETE /api/sets/{id}`, `GET|POST /api/sets/{id}/items`
+- `DELETE /api/sets/{id}/items/{lineID}`
 - `GET|POST /api/documents`
 - `DELETE /api/documents/{id}`
 - `GET /api/documents/{id}/pdf`
@@ -71,3 +78,5 @@ Removing an event also removes its packing-list lines but keeps linked documents
 - `POST /api/auth/passkeys/register/begin`, `POST /api/auth/passkeys/register/finish` (authenticated)
 - `POST /api/auth/passkeys/login/begin`, `POST /api/auth/passkeys/login/finish` (password-authenticated session)
 - `GET|POST /api/users`, `PUT /api/users/{id}` (admin only)
+
+Stock-sensitive additions can return `409` with per-event quantities and eligible individual booking lines. To resolve, retry the same request with `"resolve":"remove_from_events"` and the selected `"packing_line_ids"`; otherwise no change is committed.
