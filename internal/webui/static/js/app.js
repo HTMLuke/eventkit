@@ -15,6 +15,7 @@ async function renderPage() {
     if (state.page === "materials") return renderMaterials();
     if (state.page === "cases") return state.selectedCase ? await renderCaseDetail() : renderCases();
     if (state.page === "events") return renderEvents();
+    if (state.page === "sets") return state.selectedSet ? await renderSetDetail() : renderSets();
     if (state.page === "documents") return renderDocuments();
     if (state.page === "customers") return renderCustomers();
     if (state.page === "users") {
@@ -31,6 +32,7 @@ function headingButtons() {
   if (state.page === "materials" && state.materialTab === "tags") return `<button class="button button-primary" data-action="add-tag">＋ Add tag</button>`;
   if (state.page === "materials") return `<button class="button button-primary" data-action="add-material">＋ Add material</button>`;
   if (state.page === "cases") return `<button class="button button-primary" data-action="add-case">＋ New case</button>`;
+  if (state.page === "sets") return `<button class="button button-primary" data-action="add-set">＋ New set</button>`;
   if (state.page === "events") return `<button class="button button-primary" data-action="add-event">＋ New event</button>`;
   if (state.page === "documents") return `<button class="button button-secondary" data-action="add-quote">＋ New quote</button><button class="button button-primary" data-action="add-invoice">＋ New invoice</button>`;
   if (state.page === "customers") return `<button class="button button-primary" data-action="add-customer">＋ New customer</button>`;
@@ -110,10 +112,28 @@ document.addEventListener("click", (event) => {
     case "quick-add-packing-item":
       quickAddPackingItem(event.target.closest("[data-event-id]")?.dataset.eventId, id);
       break;
+    case "add-event-set":
+      event.stopPropagation();
+      addEventAssignment("set", id);
+      break;
+    case "add-event-case":
+      event.stopPropagation();
+      addEventAssignment("case", id);
+      break;
+    case "remove-event-set":
+      event.stopPropagation();
+      removeEventAssignment("set", target.dataset.eventId, target.dataset.lineId);
+      break;
+    case "remove-event-case":
+      event.stopPropagation();
+      removeEventAssignment("case", target.dataset.eventId, target.dataset.lineId);
+      break;
     case "goto-case": {
       const targetCase = state.cases.find((c) => c.id === event.target.closest("[data-case-id]")?.dataset.caseId);
       if (targetCase) {
         state.selectedEvent = null;
+        state.selectedSet = null;
+        state.selectedSetItem = null;
         state.selectedCase = targetCase;
         state.page = "cases";
         document.querySelectorAll(".nav-link").forEach((n) => n.classList.toggle("active", n.dataset.page === "cases"));
@@ -140,19 +160,6 @@ document.addEventListener("click", (event) => {
     case "preview-material-picture":
       previewMaterialPicture(id);
       break;
-    case "preview-image": {
-      const btn = event.target.closest("[data-action]");
-      if (btn?.dataset.src) {
-        openModal(
-          btn.dataset.alt || "Material picture",
-          "",
-          `<div class="picture-lightbox"><img src="${escapeHTML(btn.dataset.src)}" alt="${escapeHTML(btn.dataset.alt || "Material picture")}"></div>`,
-          null,
-          null
-        );
-      }
-      break;
-    }
     case "add-event":
       openEventModal();
       break;
@@ -194,6 +201,7 @@ document.addEventListener("click", (event) => {
       renderPage();
       break;
     case "remove-packing-item":
+      event.stopPropagation();
       removePackingItem(target.dataset.eventId, target.dataset.lineId);
       break;
     case "close-modal-backdrop":
@@ -207,6 +215,38 @@ document.addEventListener("click", (event) => {
       break;
     case "add-document-line":
       addDocumentLine();
+      break;
+    case "add-set":
+      openSetModal();
+      break;
+    case "open-set":
+      state.selectedEvent = null;
+      state.selectedCase = null;
+      state.selectedSet = state.sets?.find((s) => s.id === id) || null;
+      state.selectedSetItem = null;
+      state.page = "sets";
+      document.querySelectorAll(".nav-link").forEach((n) => n.classList.toggle("active", n.dataset.page === "sets"));
+      renderPage();
+      break;
+    case "close-set":
+      state.selectedSet = null;
+      state.selectedSetItem = null;
+      renderPage();
+      break;
+    case "edit-set":
+      openSetModal(state.sets?.find((s) => s.id === id));
+      break;
+    case "delete-set":
+      deleteSet(id);
+      break;
+    case "remove-set-item":
+      removeSetItem(event.target.closest("[data-line-id]")?.dataset.lineId);
+      break;
+    case "quick-add-set-case":
+      quickAddSetCase(id);
+      break;
+    case "quick-add-set-material":
+      quickAddSetMaterial(id);
       break;
   }
 });

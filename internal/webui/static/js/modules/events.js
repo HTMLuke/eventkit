@@ -89,62 +89,273 @@ async function openPackingList(eventID) {
 
 async function renderPackingList() {
   const event = state.selectedEvent;
-  const [lines, materials] = await Promise.all([
+  const [lines, materials, eventSets, eventCases] = await Promise.all([
     api(`/api/events/${event.id}/packing-list`),
-    api(`/api/events/${event.id}/availability`)
+    api(`/api/events/${event.id}/availability`),
+    api(`/api/events/${event.id}/sets`),
+    api(`/api/events/${event.id}/cases`)
   ]);
+
+  const setItemsList = (eventSets && eventSets.length)
+    ? await Promise.all(
+        eventSets.map(async (s) => {
+          const setID = s.set_id ?? s.id;
+          try {
+            const items = await api(`/api/sets/${setID}/items`);
+            return { setID: String(setID), qty: Number(s.quantity || 1), items: items || [] };
+          } catch {
+            return { setID: String(setID), qty: Number(s.quantity || 1), items: [] };
+          }
+        })
+      )
+    : [];
+
   const materialByID = new Map(state.materials.map((m) => [m.id, m]));
   const caseBadgesFor = (materialID) => {
     const m = materialByID.get(materialID);
-    if (!m) return `<span class="muted">Single storage</span>`;
-    const cases = (m.cases || []).map((c) => `<button type="button" class="badge case-link" aria-label="Open case #${escapeHTML(c.number)}${c.name ? `, ${escapeHTML(c.name)}` : ""}, ${escapeHTML(c.quantity)} units" data-action="goto-case" data-case-id="${escapeHTML(c.id)}">#${escapeHTML(c.number)}${c.name ? ` · ${escapeHTML(c.name)}` : ""} · (${escapeHTML(c.quantity)})</button>`);
+    if (!m) return `<span class="muted">0 in single storage</span>`;
+    const cases = (m.cases || []).map((c) => `<button type="button" class="badge case-link" aria-label="Open case #${escapeHTML(c.number)}${c.name ? `, ${escapeHTML(c.name)}` : ""}, ${escapeHTML(c.quantity)} units" data-action="goto-case" data-case-id="${escapeHTML(c.id)}">#${escapeHTML(c.number)}${c.name ? ` · ${escapeHTML(c.name)}` : ""} · ${escapeHTML(c.quantity)} in case</button>`);
     cases.push(`<span class="muted">${unassignedStock(m)} in single storage</span>`);
     return cases.join(" ");
   };
+
+  // Quantities already represented by assigned cases and sets
+  const coveredByAssignmentsQty = new Map();
+  const addCovered = (materialID, amount) => {
+    if (!materialID || amount <= 0) return;
+    const key = String(materialID);
+    coveredByAssignmentsQty.set(key, (coveredByAssignmentsQty.get(key) || 0) + amount);
+  };
+
+  for (const c of eventCases || []) {
+    const caseID = String(c.case_id ?? c.id);
+    const caseQty = Number(c.quantity || 1);
+    for (const m of state.materials || []) {
+      const entry = (m.cases || []).find((mc) => String(mc.id) === caseID);
+      if (entry) {
+        addCovered(m.id, caseQty * Number(entry.quantity || 0));
+      }
+    }
+  }
+
+  for (const entry of setItemsList) {
+    const setQty = entry.qty;
+    for (const item of entry.items) {
+      const itemQty = Number(item.quantity || 1);
+      if (item.type === "material" && item.material_id) {
+        addCovered(item.material_id, setQty * itemQty);
+      } else if (item.type === "case" && item.case_id) {
+        const caseID = String(item.case_id);
+        for (const m of state.materials || []) {
+          const mc = (m.cases || []).find((c) => String(c.id) === caseID);
+          if (mc) {
+            addCovered(m.id, setQty * itemQty * Number(mc.quantity || 0));
+          }
+        }
+      }
+    }
+  }
+
+  const remainingCoveredForPicker = new Map(coveredByAssignmentsQty);
+
+  const directMaterialRows = [];
+  for (const line of lines || []) {
+    if (line.source === "case" || line.source === "set" || line.from_assignment) continue;
+    const qty = line.direct_quantity != null ? Number(line.direct_quantity) : Number(line.quantity || 0);
+    if (qty <= 0) continue;
+
+    directMaterialRows.push({
+      type: "material",
+      badge: "Material",
+      title: line.material_name,
+      sub: line.sku || "",
+      qty,
+      extra: caseBadgesFor(line.material_id),
+      action: line.id ? "remove-packing-item" : null,
+      lineId: line.id
+    });
+  }
+
+  // Unified list for "In this event" (Sets + Cases + standalone Materials)
+  const unifiedRows = [
+    ...(eventSets || []).map((s) => {
+      const setID = String(s.set_id ?? s.id);
+      return {
+        type: "set",
+        badge: "Set",
+        title: s.set_name,
+        sub: "Bundle",
+        qty: s.quantity,
+        action: "remove-event-set",
+        lineId: s.id,
+        setId: setID
+      };
+    }),
+    ...(eventCases || []).map((c) => ({
+      type: "case",
+      badge: "Case",
+      title: `Case #${c.number}${c.name ? ` · ${c.name}` : ""}`,
+      sub: "Direct case",
+      qty: c.quantity,
+      action: "remove-event-case",
+      lineId: c.id,
+      caseId: String(c.case_id || c.id)
+    })),
+    ...directMaterialRows
+  ];
+
+  const assignedSetIDs = new Set(
+    (eventSets || []).map((s) => String(s.set_id ?? s.id))
+  );
+  const assignedCaseIDs = new Set(
+    (eventCases || []).map((c) => String(c.case_id ?? c.id))
+  );
+
   $("#page-heading").textContent = "";
   $("#content").innerHTML = `
     <div class="packing-heading"><button class="back-button" data-action="back-to-events">←</button><div><h2>${escapeHTML(event.name)}</h2><p>${escapeHTML(event.customer_name)} · ${escapeHTML(event.location)} · ${shortDate(event.starts_on)} – ${shortDate(event.ends_on)}</p></div><button class="button button-primary" data-action="invoice-from-event" data-event-id="${escapeHTML(event.id)}">Create invoice</button></div>
-    <section class="panel"><div class="panel-header"><div><div class="panel-title">Packing list</div><div class="panel-subtitle">Equipment reserved for this event</div></div><span class="badge">${lines.reduce((sum, line) => sum + line.quantity, 0)} units</span></div>
+    <section class="panel"><div class="panel-header"><div><div class="panel-title">Packing list</div><div class="panel-subtitle">Equipment reserved for this event</div></div><span class="badge">${(lines || []).reduce((sum, line) => sum + line.quantity, 0)} units</span></div>
     <div class="case-detail-grid">
       <div class="case-panel-box">
-        <strong style="display:block;margin-bottom:10px">Add equipment</strong>
-        <input id="event-material-search" class="search-box" style="width:100%;margin-bottom:10px" aria-label="Search materials, SKUs, or cases" placeholder="⌕  Search materials, SKUs, or cases..." value="${escapeHTML(state.eventMaterialSearch)}">
-        <div id="event-material-picker" style="max-height:340px;overflow-y:auto;display:flex;flex-direction:column;gap:8px"></div>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px">
+          <strong>Add sets, cases, or materials</strong>
+          <select id="event-filter-type" class="search-box" style="padding:4px 6px;font-size:12px">
+            <option value="all"${!state.eventFilterType || state.eventFilterType === "all" ? " selected" : ""}>All</option>
+            <option value="set"${state.eventFilterType === "set" ? " selected" : ""}>Sets only</option>
+            <option value="case"${state.eventFilterType === "case" ? " selected" : ""}>Cases only</option>
+            <option value="material"${state.eventFilterType === "material" ? " selected" : ""}>Materials only</option>
+          </select>
+        </div>
+        <input id="event-material-search" class="search-box" style="width:100%;margin-bottom:10px" aria-label="Search sets, cases, or materials" placeholder="⌕  Search sets, cases, or materials..." value="${escapeHTML(state.eventMaterialSearch || "")}">
+        <div id="event-material-picker" style="max-height:380px;overflow-y:auto;display:flex;flex-direction:column;gap:8px"></div>
       </div>
       <div class="case-panel-box">
-        <strong style="display:block;margin-bottom:10px">Reserved (${lines.length})</strong>
-        ${lines.length ? `<div class="table-wrap"><table><thead><tr><th>Material</th><th>Cases</th><th>Qty</th><th>Avail.</th><th></th></tr></thead><tbody>${lines.map((line) => `<tr><td>${escapeHTML(line.material_name)}<div class="sku-label">${escapeHTML(line.sku)}</div></td><td>${caseBadgesFor(line.material_id)}</td><td>${line.quantity}</td><td>${line.available}</td><td><div class="table-actions"><button class="text-button" data-action="remove-packing-item" data-event-id="${escapeHTML(event.id)}" data-line-id="${escapeHTML(line.id)}">Remove</button></div></td></tr>`).join("")}</tbody></table></div>` : emptyState("Your packing list is empty", "Add equipment from the left to reserve it for this event.")}
+        <strong style="display:block;margin-bottom:10px">In this event (${unifiedRows.length})</strong>
+        ${unifiedRows.length ? `<div class="table-wrap"><table><thead><tr><th>Item</th><th>Type</th><th>Qty</th><th></th></tr></thead><tbody>${unifiedRows.map((row) => {
+          let rowAttrs = "";
+          if (row.type === "case" && row.caseId) {
+            rowAttrs = `style="cursor:pointer" data-action="goto-case" data-case-id="${escapeHTML(row.caseId)}" data-case-preview="${escapeHTML(row.caseId)}"`;
+          } else if (row.type === "set" && row.setId) {
+            rowAttrs = `style="cursor:pointer" data-action="open-set" data-id="${escapeHTML(row.setId)}" data-set-preview="${escapeHTML(row.setId)}"`;
+          }
+          return `<tr ${rowAttrs}>
+            <td><strong>${escapeHTML(row.title)}</strong>${row.sub ? `<div class="sku-label">${escapeHTML(row.sub)}</div>` : ""}${row.extra ? `<div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">${row.extra}</div>` : ""}</td>
+            <td><span class="badge">${row.badge}</span></td>
+            <td>${row.qty}</td>
+            <td>${row.action ? `<div class="table-actions"><button type="button" class="delete-button" data-action="${row.action}" data-event-id="${escapeHTML(event.id)}" data-line-id="${escapeHTML(row.lineId)}">Remove</button></div>` : `<span class="muted">From assignment</span>`}</td>
+          </tr>`;
+        }).join("")}</tbody></table></div>` : emptyState("Your packing list is empty", "Add sets, cases, or materials from the left to reserve equipment for this event.")}
       </div>
     </div></section>`;
 
   const renderPicker = () => {
-    const query = state.eventMaterialSearch.trim().toLowerCase();
-    const list = materials.filter((item) => {
-      if (item.available_now <= 0) return false;
-      const full = materialByID.get(item.id) || item;
-      const caseText = (full.cases || []).map((c) => `#${c.number} ${c.name || ""}`).join(" ");
-      return !query || `${item.name} ${item.sku} ${full.tag || ""} ${caseText}`.toLowerCase().includes(query);
-    });
+    const query = (state.eventMaterialSearch || "").trim().toLowerCase();
+    const hasQuery = query.length > 0;
+    const filter = state.eventFilterType || "all";
+
+    const matchingSets = (filter === "all" || filter === "set")
+      ? (state.sets || []).filter((s) => {
+          const isAdded = assignedSetIDs.has(String(s.id));
+          if (isAdded && !hasQuery) return false;
+          return !hasQuery || `${s.name || ""}`.toLowerCase().includes(query);
+        })
+      : [];
+
+    const matchingCases = (filter === "all" || filter === "case")
+      ? (state.cases || []).filter((c) => {
+          const isAdded = assignedCaseIDs.has(String(c.id));
+          if (isAdded && !hasQuery) return false;
+          return !hasQuery || `#${c.number} ${c.name || ""}`.toLowerCase().includes(query);
+        })
+      : [];
+
+    const matchingMaterials = (filter === "all" || filter === "material")
+      ? materials.filter((item) => {
+          const covered = remainingCoveredForPicker.get(String(item.id)) || 0;
+          const remainingAvailable = Math.max(0, Number(item.available_now || 0) - covered);
+          if (remainingAvailable <= 0 && !hasQuery) return false;
+          const full = materialByID.get(item.id) || item;
+          const caseText = (full.cases || []).map((c) => `#${c.number} ${c.name || ""}`).join(" ");
+          return !hasQuery || `${item.name} ${item.sku} ${full.tag || ""} ${caseText}`.toLowerCase().includes(query);
+        })
+      : [];
+
     const picker = $("#event-material-picker");
-    if (!list.length) {
-      picker.innerHTML = `<div class="muted" style="padding:16px;text-align:center">No matching available materials.</div>`;
+    if (!matchingSets.length && !matchingCases.length && !matchingMaterials.length) {
+      picker.innerHTML = `<div class="muted" style="padding:16px;text-align:center">No matching sets, cases, or materials.</div>`;
       return;
     }
-    picker.innerHTML = list.map((item) => `<div class="case-picker-row">
-      <div style="min-width:0;flex:1">
-        <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(item.name)}</div>
-        <div style="font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="muted">${escapeHTML(item.sku)} · ${item.available_now} available</span></div>
-      </div>
-      <div class="case-picker-controls">
-        <input type="number" min="1" max="${item.available_now}" value="1" data-event-qty-for="${escapeHTML(item.id)}" style="width:64px;padding:4px 6px">
-        <button type="button" class="button button-primary button-small" data-action="quick-add-packing-item" data-event-id="${escapeHTML(event.id)}" data-id="${escapeHTML(item.id)}">Add</button>
-      </div>
-    </div>`).join("");
+
+    const setRows = matchingSets.map((s) => {
+      const isAdded = assignedSetIDs.has(String(s.id));
+      return `<div class="case-picker-row"${isAdded ? ` style="opacity:0.65"` : ""}>
+        <div style="min-width:0;flex:1">
+          <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(s.name)}</div>
+          <div style="font-size:12px;display:flex;gap:6px;align-items:center"><span class="badge">Set</span><span class="muted">${s.item_count != null ? `${s.item_count} item${s.item_count === 1 ? "" : "s"}` : "Bundle"}</span>${isAdded ? `<span class="badge">Added</span>` : ""}</div>
+        </div>
+        <div class="case-picker-controls">
+          ${isAdded
+            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Added</button>`
+            : `<button type="button" class="button button-primary button-small" data-action="add-event-set" data-id="${escapeHTML(s.id)}">Add</button>`
+          }
+        </div>
+      </div>`;
+    }).join("");
+
+    const caseRows = matchingCases.map((c) => {
+      const isAdded = assignedCaseIDs.has(String(c.id));
+      return `<div class="case-picker-row"${isAdded ? ` style="opacity:0.65"` : ""}>
+        <div style="min-width:0;flex:1;cursor:pointer" data-action="goto-case" data-case-id="${escapeHTML(c.id)}" data-case-preview="${escapeHTML(c.id)}">
+          <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Case #${escapeHTML(c.number)}${c.name ? ` · ${escapeHTML(c.name)}` : ""}</div>
+          <div style="font-size:12px;display:flex;gap:6px;align-items:center"><span class="badge">Case</span>${isAdded ? `<span class="badge">Added</span>` : ""}</div>
+        </div>
+        <div class="case-picker-controls">
+          ${isAdded
+            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Added</button>`
+            : `<button type="button" class="button button-primary button-small" data-action="add-event-case" data-id="${escapeHTML(c.id)}">Add</button>`
+          }
+        </div>
+      </div>`;
+    }).join("");
+
+    const materialRows = matchingMaterials.map((item) => {
+      const covered = remainingCoveredForPicker.get(String(item.id)) || 0;
+      const remainingAvailable = Math.max(0, Number(item.available_now || 0) - covered);
+      const isExhausted = remainingAvailable <= 0;
+      const coveredNote = covered > 0 ? ` · ${covered} covered by assignments` : "";
+      return `<div class="case-picker-row"${isExhausted ? ` style="opacity:0.65"` : ""}>
+        <div style="min-width:0;flex:1">
+          <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(item.name)}</div>
+          <div style="font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="badge">Material</span><span class="muted">${escapeHTML(item.sku)} · ${remainingAvailable} available${escapeHTML(coveredNote)}</span>${isExhausted ? `<span class="badge">Added</span>` : ""}${caseBadgesFor(item.id)}</div>
+        </div>
+        <div class="case-picker-controls">
+          ${isExhausted
+            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Added</button>`
+            : `<input type="number" min="1" max="${remainingAvailable}" value="1" data-event-qty-for="${escapeHTML(item.id)}" style="width:64px;padding:4px 6px">
+               <button type="button" class="button button-primary button-small" data-action="quick-add-packing-item" data-event-id="${escapeHTML(event.id)}" data-id="${escapeHTML(item.id)}">Add</button>`
+          }
+        </div>
+      </div>`;
+    }).join("");
+
+    picker.innerHTML = setRows + caseRows + materialRows;
+
+    picker.querySelectorAll("[data-event-qty-for]").forEach((input) => {
+      input.addEventListener("input", () => {
+        const max = Number(input.max || 0);
+        if (Number(input.value) > max) input.value = max;
+        if (Number(input.value) < 1 && max >= 1) input.value = 1;
+      });
+    });
   };
 
   renderPicker();
   $("#event-material-search").addEventListener("input", (e) => {
     state.eventMaterialSearch = e.target.value;
+    renderPicker();
+  });
+  $("#event-filter-type").addEventListener("change", (e) => {
+    state.eventFilterType = e.target.value;
     renderPicker();
   });
 }
@@ -158,7 +369,9 @@ async function addPackingItem(event, eventID) {
     await loadCommon();
     await renderPackingList();
   } catch (error) {
-    toast(error.message, true);
+    handleStockMutationError(error, "Move to Event", async (resolution) => {
+      await api(`/api/events/${eventID}/packing-list`, { method: "POST", body: JSON.stringify({ material_id: form.get("material_id"), quantity: Number(form.get("quantity")), ...resolution }) });
+    }, "Equipment added to packing list");
   }
 }
 
@@ -171,6 +384,262 @@ async function quickAddPackingItem(eventID, materialID) {
     toast("Equipment added to packing list");
     await loadCommon();
     await renderPackingList();
+  } catch (error) {
+    handleStockMutationError(error, "Move to Event", async (resolution) => {
+      await api(`/api/events/${eventID}/packing-list`, { method: "POST", body: JSON.stringify({ material_id: materialID, quantity, ...resolution }) });
+    }, "Equipment added to packing list");
+  }
+}
+
+async function addEventAssignment(type, idFromBtn) {
+  const eventID = state.selectedEvent?.id;
+  const isSet = type === "set";
+  const selectedID = idFromBtn || $(`#event-${type}-select`)?.value;
+  const quantity = 1;
+  if (!eventID || !selectedID) return;
+
+  try {
+    const [packingLines, eventCases, eventSets] = await Promise.all([
+      api(`/api/events/${eventID}/packing-list`),
+      api(`/api/events/${eventID}/cases`),
+      api(`/api/events/${eventID}/sets`)
+    ]);
+
+    let overlappingCases = [];
+    const neededByMaterial = new Map();
+    const addNeeded = (materialID, amount) => {
+      if (!materialID || amount <= 0) return;
+      const key = String(materialID);
+      neededByMaterial.set(key, (neededByMaterial.get(key) || 0) + amount);
+    };
+
+    if (isSet) {
+      const setItems = await api(`/api/sets/${selectedID}/items`);
+      const setCaseIDs = new Set(
+        (setItems || [])
+          .filter((item) => item.type === "case" && item.case_id)
+          .map((item) => String(item.case_id))
+      );
+
+      overlappingCases = (eventCases || []).filter((c) =>
+        setCaseIDs.has(String(c.case_id ?? c.id))
+      );
+
+      for (const item of setItems || []) {
+        const itemQty = Number(item.quantity || 1);
+        if (item.type === "material" && item.material_id) {
+          addNeeded(item.material_id, quantity * itemQty);
+        } else if (item.type === "case" && item.case_id) {
+          const caseID = String(item.case_id);
+          for (const m of state.materials || []) {
+            const mc = (m.cases || []).find((c) => String(c.id) === caseID);
+            if (mc) addNeeded(m.id, quantity * itemQty * Number(mc.quantity || 0));
+          }
+        }
+      }
+    } else {
+      const caseID = String(selectedID);
+      for (const m of state.materials || []) {
+        const mc = (m.cases || []).find((c) => String(c.id) === caseID);
+        if (mc) addNeeded(m.id, quantity * Number(mc.quantity || 0));
+      }
+    }
+
+    // Coverage from OTHER existing assignments in this event (excluding overlapping cases that would be removed)
+    const overlappingCaseIDs = new Set(overlappingCases.map((c) => String(c.id)));
+    const otherAssignedQty = new Map();
+    const addOther = (materialID, amount) => {
+      if (!materialID || amount <= 0) return;
+      const key = String(materialID);
+      otherAssignedQty.set(key, (otherAssignedQty.get(key) || 0) + amount);
+    };
+
+    for (const c of eventCases || []) {
+      if (overlappingCaseIDs.has(String(c.id))) continue;
+      const caseID = String(c.case_id ?? c.id);
+      const caseQty = Number(c.quantity || 1);
+      for (const m of state.materials || []) {
+        const entry = (m.cases || []).find((mc) => String(mc.id) === caseID);
+        if (entry) addOther(m.id, caseQty * Number(entry.quantity || 0));
+      }
+    }
+
+    if (eventSets && eventSets.length) {
+      const otherSetItemsList = await Promise.all(
+        eventSets.map(async (s) => {
+          const setID = s.set_id ?? s.id;
+          try {
+            const items = await api(`/api/sets/${setID}/items`);
+            return { qty: Number(s.quantity || 1), items: items || [] };
+          } catch {
+            return { qty: Number(s.quantity || 1), items: [] };
+          }
+        })
+      );
+      for (const entry of otherSetItemsList) {
+        for (const item of entry.items) {
+          const itemQty = Number(item.quantity || 1);
+          if (item.type === "material" && item.material_id) {
+            addOther(item.material_id, entry.qty * itemQty);
+          } else if (item.type === "case" && item.case_id) {
+            const caseID = String(item.case_id);
+            for (const m of state.materials || []) {
+              const mc = (m.cases || []).find((c) => String(c.id) === caseID);
+              if (mc) addOther(m.id, entry.qty * itemQty * Number(mc.quantity || 0));
+            }
+          }
+        }
+      }
+    }
+
+    // Check individual packing-list lines for stock conflicts
+    const materialConflicts = [];
+    for (const [key, neededQty] of neededByMaterial.entries()) {
+      const m = (state.materials || []).find((mat) => String(mat.id) === key);
+      if (!m) continue;
+      const total = Number(m.total_quantity || 0);
+      const directLines = (packingLines || []).filter(
+        (line) => line.id && String(line.material_id) === key && line.source !== "case" && line.source !== "set" && !line.from_assignment
+      );
+      const directQty = directLines.reduce((sum, l) => sum + Number((l.direct_quantity != null ? l.direct_quantity : l.quantity) || 0), 0);
+      const inOtherQty = otherAssignedQty.get(key) || 0;
+      const overflow = inOtherQty + directQty + neededQty - total;
+
+      if (overflow > 0) {
+        materialConflicts.push({
+          material: m,
+          total,
+          neededQty,
+          directQty,
+          directLines,
+          inOtherQty,
+          overflow,
+          reduceBy: Math.min(directQty, overflow),
+          unresolvable: overflow > directQty
+        });
+      }
+    }
+
+    if (overlappingCases.length || materialConflicts.length) {
+      const targetLabel = isSet
+        ? ((state.sets || []).find((s) => String(s.id) === String(selectedID))?.name || "this set")
+        : (() => {
+            const c = (state.cases || []).find((item) => String(item.id) === String(selectedID));
+            return c ? `Case #${c.number}${c.name ? ` · ${c.name}` : ""}` : "this case";
+          })();
+
+      const hasUnresolvable = materialConflicts.some((c) => c.unresolvable);
+
+      const caseRowsHTML = overlappingCases.map((c) => {
+        const label = `Case #${c.number}${c.name ? ` · ${c.name}` : ""}`;
+        return `<div style="padding:8px 0;border-bottom:1px solid var(--border)">
+          <strong>${escapeHTML(label)}</strong>
+          <div class="muted" style="font-size:12px">Already assigned to this event (${c.quantity} ${c.quantity === 1 ? "unit" : "units"}) · will be removed because ${escapeHTML(targetLabel)} includes it.</div>
+        </div>`;
+      }).join("");
+
+      const materialRowsHTML = materialConflicts.map((c) => {
+        const newDirect = Math.max(0, c.directQty - c.reduceBy);
+        return `<div style="padding:8px 0;border-bottom:1px solid var(--border)">
+          <div><strong>${escapeHTML(c.material.name)}</strong> <span class="muted">(${escapeHTML(c.material.sku)})</span></div>
+          <div style="font-size:13px;margin-top:4px">
+            Needed by ${isSet ? "set" : "case"}: <strong>${c.neededQty}</strong> · Direct in event: <strong>${c.directQty}</strong>${c.inOtherQty > 0 ? ` · Other assignments: <strong>${c.inOtherQty}</strong>` : ""} · Total stock: <strong>${c.total}</strong>
+          </div>
+          <div class="muted" style="font-size:12px;margin-top:2px">
+            ${c.unresolvable
+              ? `Not enough direct stock in this event to free up the missing ${c.overflow} automatically.`
+              : newDirect === 0
+                ? `→ Removes the ${c.reduceBy} individual unit(s) from this event.`
+                : `→ Reduces individual booking in this event from ${c.directQty} to ${newDirect} (−${c.reduceBy}).`
+            }
+          </div>
+        </div>`;
+      }).join("");
+
+      const buttonLabel = overlappingCases.length && materialConflicts.length
+        ? `Remove conflicting items & add ${isSet ? "set" : "case"}`
+        : overlappingCases.length
+          ? "Remove case & add set"
+          : `Reduce individual & add ${isSet ? "set" : "case"}`;
+
+      openModal(
+        `Conflict adding ${isSet ? "set" : "case"}`,
+        `${targetLabel} overlaps with items already in this event.`,
+        `<div>
+          <p style="margin-top:0">To add <strong>${escapeHTML(targetLabel)}</strong> without exceeding stock or duplicating items, adjust the following in this event:</p>
+          ${caseRowsHTML}
+          ${materialRowsHTML}
+        </div>`,
+        hasUnresolvable ? null : buttonLabel,
+        hasUnresolvable
+          ? null
+          : async (event) => {
+              event.preventDefault();
+              try {
+                for (const c of overlappingCases) {
+                  await api(`/api/events/${eventID}/cases/${c.id}`, { method: "DELETE" });
+                }
+                for (const c of materialConflicts) {
+                  let toRemove = c.reduceBy;
+                  for (const line of c.directLines) {
+                    if (toRemove <= 0) break;
+                    const lineQty = Number((line.direct_quantity != null ? line.direct_quantity : line.quantity) || 0);
+                    const keepQty = lineQty > toRemove ? lineQty - toRemove : 0;
+                    await api(`/api/events/${eventID}/packing-list/${line.id}`, { method: "DELETE" });
+                    if (keepQty > 0) {
+                      await api(`/api/events/${eventID}/packing-list`, {
+                        method: "POST",
+                        body: JSON.stringify({
+                          material_id: c.material.id,
+                          quantity: keepQty
+                        })
+                      });
+                    }
+                    toRemove -= Math.min(lineQty, toRemove);
+                  }
+                }
+                closeModal();
+                await executeAddEventAssignment(eventID, type, selectedID, quantity);
+              } catch (error) {
+                toast(error.message, true);
+              }
+            }
+      );
+      return;
+    }
+  } catch (error) {
+    toast(error.message, true);
+    return;
+  }
+
+  await executeAddEventAssignment(eventID, type, selectedID, quantity);
+}
+
+async function executeAddEventAssignment(eventID, type, selectedID, quantity) {
+  const isSet = type === "set";
+  const url = `/api/events/${eventID}/${isSet ? "sets" : "cases"}`;
+  const body = isSet ? { set_id: selectedID, quantity } : { case_id: selectedID, quantity };
+  const successMessage = isSet ? "Set added to event" : "Case added to event";
+  const actionLabel = isSet ? "Move to Set" : "Move to Case";
+  try {
+    await api(url, { method: "POST", body: JSON.stringify(body) });
+    toast(successMessage);
+    await loadCommon();
+    await renderPage();
+  } catch (error) {
+    handleStockMutationError(error, actionLabel, async (resolution) => {
+      await api(url, { method: "POST", body: JSON.stringify({ ...body, ...resolution }) });
+    }, successMessage);
+  }
+}
+
+async function removeEventAssignment(type, eventID, lineID) {
+  const url = `/api/events/${eventID}/${type === "set" ? "sets" : "cases"}/${lineID}`;
+  try {
+    await api(url, { method: "DELETE" });
+    toast(type === "set" ? "Set removed from event" : "Case removed from event");
+    await loadCommon();
+    await renderPage();
   } catch (error) {
     toast(error.message, true);
   }

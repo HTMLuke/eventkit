@@ -136,20 +136,24 @@ function openMaterialModal(material = null) {
 function deleteMaterial(materialID) {
   const material = state.materials.find((item) => item.id === materialID);
   const name = material?.name || "this material";
-  return removeRecord(
+  confirmDeleteModal(
+    "Delete material",
+    `Delete "${name}"?`,
     `/api/materials/${materialID}`,
-    `Delete "${name}"? Materials used by a packing list cannot be removed.`,
-    "Material removed"
+    "Material removed",
+    "Materials currently used by a packing list cannot be removed."
   );
 }
 
 function deleteTag(tagID) {
   const tag = state.tags.find((item) => item.id === tagID);
   const name = tag?.name || "this tag";
-  return removeRecord(
+  confirmDeleteModal(
+    "Delete tag",
+    `Delete "${name}"?`,
     `/api/tags/${tagID}`,
-    `Delete the "${name}" tag? Assigned materials will become untagged.`,
-    "Tag removed"
+    "Tag removed",
+    "Assigned materials will become untagged."
   );
 }
 
@@ -200,3 +204,23 @@ document.addEventListener("click", (event) => {
     openImageLightbox(target.dataset.src, target.dataset.alt || "");
   }
 });
+
+function confirmDeleteModal(title, message, endpoint, successMessage, note = "") {
+  openModal(
+    title,
+    "This action cannot be undone.",
+    `<p style="margin:0">${escapeHTML(message)}</p>${note ? `<p class="muted" style="margin:8px 0 0;font-size:12px">Note: ${escapeHTML(note)}</p>` : ""}`,
+    "Remove",
+    async (event) => {
+      event.preventDefault();
+      try {
+        await api(endpoint, { method: "DELETE" });
+        closeModal();
+        toast(successMessage);
+        await renderPage();
+      } catch (error) {
+        toast(error.message, true);
+      }
+    }
+  );
+}

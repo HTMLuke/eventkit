@@ -33,6 +33,14 @@ func respond(logger *slog.Logger, w http.ResponseWriter, result any, err error, 
 		writeJSON(w, successStatus, result)
 		return
 	}
+	var stockConflict *domain.StockConflictError
+	if errors.As(err, &stockConflict) {
+		writeJSON(w, http.StatusConflict, map[string]any{
+			"error":     stockConflict.Error(),
+			"conflicts": stockConflict.Conflicts,
+		})
+		return
+	}
 	if errors.Is(err, domain.ErrInvalidInput) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 		return
