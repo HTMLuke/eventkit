@@ -29,7 +29,7 @@ type CaseRepository interface {
 	UpdateCase(context.Context, string, string) (domain.Case, error)
 	DeleteCase(context.Context, string) error
 	ListCaseMaterials(context.Context, string) ([]domain.CaseMaterial, error)
-	AddCaseMaterial(context.Context, string, string, int, []domain.CaseTransferSource) (domain.CaseMaterial, error)
+	AddCaseMaterial(context.Context, string, string, int, []domain.CaseTransferSource, domain.ConflictResolution) (domain.CaseMaterial, error)
 	RemoveCaseMaterial(context.Context, string, string) error
 }
 
@@ -42,8 +42,14 @@ type EventRepository interface {
 type PackingRepository interface {
 	ListAvailability(context.Context, string) ([]domain.Material, error)
 	ListPackingLines(context.Context, string) ([]domain.PackingLine, error)
-	AddPackingLine(context.Context, string, string, int) (domain.PackingLine, error)
+	AddPackingLine(context.Context, string, string, int, domain.ConflictResolution) (domain.PackingLine, error)
 	RemovePackingLine(context.Context, string, string) error
+	ListEventSets(context.Context, string) ([]domain.EventSetAssignment, error)
+	AddEventSet(context.Context, string, string, int, domain.ConflictResolution) (domain.EventSetAssignment, error)
+	RemoveEventSet(context.Context, string, string) error
+	ListEventCases(context.Context, string) ([]domain.EventCaseAssignment, error)
+	AddEventCase(context.Context, string, string, int, domain.ConflictResolution) (domain.EventCaseAssignment, error)
+	RemoveEventCase(context.Context, string, string) error
 }
 
 type DocumentRepository interface {
@@ -89,9 +95,21 @@ type UserRepository interface {
 	DeleteExpiredSessions(context.Context) error
 }
 
+type SetRepository interface {
+	ListSets(context.Context) ([]domain.Set, error)
+	CreateSet(context.Context, string) (domain.Set, error)
+	UpdateSet(context.Context, string, string) (domain.Set, error)
+	DeleteSet(context.Context, string) error
+	ListSetItems(context.Context, string) ([]domain.SetItem, error)
+	AddSetItem(context.Context, string, string, string, int, domain.ConflictResolution) (domain.SetItem, error)
+	RemoveSetItem(context.Context, string, string) error
+}
+
 type Store interface {
 	MaterialRepository
 	TagRepository
+	CaseRepository
+	SetRepository
 	EventRepository
 	PackingRepository
 	DocumentRepository

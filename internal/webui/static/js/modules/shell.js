@@ -6,6 +6,8 @@ function setPage(page) {
   state.selectedEvent = null;
   state.selectedCase = null;
   state.selectedCaseMaterialID = null;
+  state.selectedSet = null;
+  state.selectedSetItem = null;
   state.filter = "";
   if (page === "materials") state.materialTab = "materials";
   document.querySelectorAll(".nav-link, .account-menu-item[data-page]").forEach((el) => {

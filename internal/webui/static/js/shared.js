@@ -33,7 +33,10 @@
     }
     if (!response.ok) {
       if (response.status === 401) handlers.onUnauthorized?.();
-      throw new Error(body.error || `Request failed (${response.status})`);
+      const error = new Error(body.error || `Request failed (${response.status})`);
+      error.status = response.status;
+      error.conflicts = Array.isArray(body.conflicts) ? body.conflicts : [];
+      throw error;
     }
     return body;
   }

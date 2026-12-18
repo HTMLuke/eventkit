@@ -18,7 +18,7 @@ type CaseService interface {
 	UpdateCase(context.Context, string, string) (domain.Case, error)
 	DeleteCase(context.Context, string) error
 	CaseMaterials(context.Context, string) ([]domain.CaseMaterial, error)
-	AddCaseMaterial(context.Context, string, string, int, []domain.CaseTransferSource) (domain.CaseMaterial, error)
+	AddCaseMaterial(context.Context, string, string, int, []domain.CaseTransferSource, domain.ConflictResolution) (domain.CaseMaterial, error)
 	RemoveCaseMaterial(context.Context, string, string) error
 }
 
@@ -78,13 +78,13 @@ func (s *caseService) CaseMaterials(ctx context.Context, caseID string) ([]domai
 	return s.repository.ListCaseMaterials(ctx, caseID)
 }
 
-func (s *caseService) AddCaseMaterial(ctx context.Context, caseID, materialID string, quantity int, transfers []domain.CaseTransferSource) (domain.CaseMaterial, error) {
+func (s *caseService) AddCaseMaterial(ctx context.Context, caseID, materialID string, quantity int, transfers []domain.CaseTransferSource, resolution domain.ConflictResolution) (domain.CaseMaterial, error) {
 	caseID = strings.TrimSpace(caseID)
 	materialID = strings.TrimSpace(materialID)
 	if caseID == "" || materialID == "" || quantity <= 0 {
 		return domain.CaseMaterial{}, domain.ErrInvalidInput
 	}
-	return s.repository.AddCaseMaterial(ctx, caseID, materialID, quantity, transfers)
+	return s.repository.AddCaseMaterial(ctx, caseID, materialID, quantity, transfers, resolution)
 }
 
 func (s *caseService) RemoveCaseMaterial(ctx context.Context, caseID, lineID string) error {

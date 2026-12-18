@@ -72,11 +72,12 @@ func (c *CaseController) addMaterial(w http.ResponseWriter, r *http.Request) {
 		MaterialID string                      `json:"material_id"`
 		Quantity   int                         `json:"quantity"`
 		Transfers  []domain.CaseTransferSource `json:"transfers"`
+		domain.ConflictResolution
 	}
 	if !decodeBody(w, r, &input) {
 		return
 	}
-	result, err := c.service.AddCaseMaterial(r.Context(), r.PathValue("id"), input.MaterialID, input.Quantity, input.Transfers)
+	result, err := c.service.AddCaseMaterial(r.Context(), r.PathValue("id"), input.MaterialID, input.Quantity, input.Transfers, input.ConflictResolution)
 	respond(c.logger, w, result, err, http.StatusCreated)
 }
 
