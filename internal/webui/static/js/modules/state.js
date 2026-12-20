@@ -33,7 +33,8 @@ const titles = {
   events: ["Events & packing", "Plan upcoming jobs and build the packing lists."],
   documents: ["Quotes & invoices", "Create customer documents and export UBL XML."],
   customers: ["Customers", "Manage your customer database and their billing addresses."],
-  users: ["User management", "Create and update normal user accounts."]
+  users: ["User management", "Create and update normal user accounts."],
+  settings: ["Workspace settings", "Organization details and EN 16931 billing defaults."]
 };
 
 const $ = (selector) => document.querySelector(selector);
