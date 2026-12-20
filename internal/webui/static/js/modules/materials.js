@@ -1,6 +1,7 @@
 function renderMaterials() {
-  if (state.materialTab === "tags") return renderTags();
-  let rows = state.materials.filter((item) => `${item.name} ${item.sku} ${item.tag}`.toLowerCase().includes(state.filter.toLowerCase()));
+  let rows = state.materials.filter((item) =>
+    `${item.name} ${item.sku} ${item.tag || ""}`.toLowerCase().includes(state.filter.toLowerCase())
+  );
   if (state.tagFilter === "__sort__") {
     rows = [...rows].sort((a, b) => (a.tag || "Untagged").localeCompare(b.tag || "Untagged"));
   } else if (state.tagFilter) {
@@ -11,7 +12,7 @@ function renderMaterials() {
     `<option value="__sort__"${state.tagFilter === "__sort__" ? " selected" : ""}>Sort by tag (A–Z)</option>`,
     ...state.tags.map((t) => `<option value="${escapeHTML(t.name)}"${state.tagFilter === t.name ? " selected" : ""}>Tag: ${escapeHTML(t.name)}</option>`)
   ].join("");
-  $("#content").innerHTML = `${materialTabs()}<section class="panel">
+  $("#content").innerHTML = `<section class="panel">
     <div class="panel-header"><div><div class="panel-title">All materials <span class="nav-count">(${state.materials.length})</span></div><div class="panel-subtitle">Stock and availability today</div></div>
       <div class="section-tools"><select class="search-box" data-action="set-tag-filter" aria-label="Filter or sort by tag">${tagOptions}</select><input class="search-box" placeholder="⌕  Search materials..." value="${escapeHTML(state.filter)}" data-action="set-filter"></div>
     </div>${rows.length ? materialTable(rows) : emptyState("No matching materials", "Try another search or add an item.", "Add material", "add-material")}</section>`;

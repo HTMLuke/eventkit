@@ -16,6 +16,7 @@ const state = {
   tagFilter: "",
   caseMaterialSearch: "",
   eventMaterialSearch: "",
+  tagTab: "all",
   sets: [],
   caseShowAssigned: document.cookie.split("; ").some((c) => c === "eventkit_case_show_assigned=true"),
   materialTab: "materials",
@@ -33,7 +34,8 @@ const titles = {
   events: ["Events & packing", "Plan upcoming jobs and build the packing lists."],
   documents: ["Quotes & invoices", "Create customer documents and export UBL XML."],
   customers: ["Customers", "Manage your customer database and their billing addresses."],
-  users: ["User management", "Create and update normal user accounts."]
+  users: ["User management", "Create and update normal user accounts."],
+  tags: ["Tags", "Organize materials and cases with shared tags."],
 };
 
 const $ = (selector) => document.querySelector(selector);

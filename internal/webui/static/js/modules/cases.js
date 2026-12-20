@@ -1,6 +1,21 @@
 function renderCases() {
   const query = (state.filter || "").trim().toLowerCase();
-  const rows = state.cases.filter((c) => !query || `#${c.number} ${c.name || ""}`.toLowerCase().includes(query));
+  let rows = state.cases.filter((c) =>
+    !query || `#${c.number} ${c.name || ""} ${c.tag || ""}`.toLowerCase().includes(query)
+  );
+  if (state.caseTagFilter === "__sort__") {
+    rows = [...rows].sort((a, b) => (a.tag || "Untagged").localeCompare(b.tag || "Untagged"));
+  } else if (state.caseTagFilter) {
+    rows = rows.filter((c) => (c.tag || "Untagged") === state.caseTagFilter);
+  }
+
+  const tagOptions = [
+    `<option value="">All tags</option>`,
+    `<option value="__sort__"${state.caseTagFilter === "__sort__" ? " selected" : ""}>Sort by tag (A–Z)</option>`,
+    ...state.tags.map((t) =>
+      `<option value="${escapeHTML(t.name)}"${state.caseTagFilter === t.name ? " selected" : ""}>Tag: ${escapeHTML(t.name)}</option>`
+    )
+  ].join("");
 
   $("#content").innerHTML = `<section class="panel">
     <div class="panel-header">
@@ -9,14 +24,15 @@ function renderCases() {
         <div class="panel-subtitle">${state.cases.length} case${state.cases.length === 1 ? "" : "s"} · click a case to manage its materials</div>
       </div>
       <div class="section-tools">
+        <select class="search-box" data-action="set-case-tag-filter" aria-label="Filter or sort cases by tag">${tagOptions}</select>
         <input class="search-box" placeholder="⌕  Search cases..." value="${escapeHTML(state.filter || "")}" data-action="set-filter">
       </div>
     </div>
     ${rows.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Case #</th><th>Name</th><th></th></tr></thead><tbody>${rows.map((c) => `<tr style="cursor:pointer" data-action="open-case" data-id="${escapeHTML(c.id)}"><td><strong>#${escapeHTML(c.number)}</strong></td><td>${c.name ? escapeHTML(c.name) : `<span class="muted">Unnamed</span>`}</td><td><div class="table-actions"><button type="button" class="button button-secondary button-small" data-action="edit-case" data-id="${escapeHTML(c.id)}">Rename</button><button type="button" class="delete-button" aria-label="Remove case ${escapeHTML(c.number)}" data-action="delete-case" data-id="${escapeHTML(c.id)}">Remove</button></div></td></tr>`).join("")}</tbody></table></div>`
+      ? `<div class="table-wrap"><table><thead><tr><th>Case #</th><th>Name</th><th>Tag</th><th></th></tr></thead><tbody>${rows.map((c) => `<tr style="cursor:pointer" data-action="open-case" data-id="${escapeHTML(c.id)}"><td><strong>#${escapeHTML(c.number)}</strong></td><td>${c.name ? escapeHTML(c.name) : `<span class="muted">Unnamed</span>`}</td><td>${c.tag ? escapeHTML(c.tag) : `<span class="muted">Untagged</span>`}</td><td><div class="table-actions"><button type="button" class="button button-secondary button-small" data-action="edit-case" data-id="${escapeHTML(c.id)}">Edit</button><button type="button" class="delete-button" aria-label="Remove case ${escapeHTML(c.number)}" data-action="delete-case" data-id="${escapeHTML(c.id)}">Remove</button></div></td></tr>`).join("")}</tbody></table></div>`
       : emptyState(
-          query ? "No matching cases" : "No cases yet",
-          query ? "Try another search or create a case." : "Create a case to get a randomly generated 6-digit ID.",
+          query || state.caseTagFilter ? "No matching cases" : "No cases yet",
+          query || state.caseTagFilter ? "Try another search, filter, or create a case." : "Create a case to get a randomly generated 6-digit ID.",
           "New case",
           "add-case"
         )}
@@ -30,7 +46,7 @@ async function renderCaseDetail() {
   $("#content").innerHTML = `<section class="panel">
     <div class="panel-header">
       <div>
-        <div class="panel-title">Case #${escapeHTML(c.number)}${c.name ? ` · ${escapeHTML(c.name)}` : ""}</div>
+        <div class="panel-title">Case #${escapeHTML(c.number)}${c.name ? ` · ${escapeHTML(c.name)}` : ""}${c.tag ? ` <span class="badge">${escapeHTML(c.tag)}</span>` : ""}</div>
         <div class="panel-subtitle">${items.length} material${items.length === 1 ? "" : "s"} stored in this case</div>
       </div>
       <div class="section-tools">
@@ -123,20 +139,34 @@ async function renderCaseDetail() {
 }
 
 function openCaseModal(existing) {
+  const tagOptions = [
+    `<option value="">No tag</option>`,
+    ...state.tags.map((tag) =>
+      `<option value="${escapeHTML(tag.id)}"${existing && tag.id === existing.tag_id ? " selected" : ""}>${escapeHTML(tag.name)}</option>`
+    )
+  ].join("");
+
   openModal(
-    existing ? `Rename case ${existing.number}` : "New case",
-    existing ? "Update the optional name for this case." : "A unique 6-digit case number will be generated automatically.",
-    `<div class="form-grid">${field("Name (optional)", "name", "text", false, "e.g. FOH Rack, Cable Box A", true, existing ? existing.name : "")}</div>`,
+    existing ? `Edit case ${existing.number}` : "New case",
+    existing ? "Update the name or tag for this case." : "A unique 6-digit case number will be generated automatically.",
+    `<div class="form-grid">
+      ${field("Name (optional)", "name", "text", false, "e.g. FOH Rack, Cable Box A", true, existing ? existing.name || "" : "")}
+      <div class="field full">
+        <label for="case_tag_id">Tag</label>
+        <select id="case_tag_id" name="tag_id" class="form-control">${tagOptions}</select>
+      </div>
+    </div>`,
     existing ? "Save" : "Generate case",
     async (event) => {
       event.preventDefault();
       const data = Object.fromEntries(new FormData(event.currentTarget));
+      const payload = { name: data.name, tag_id: data.tag_id || null };
       try {
         if (existing) {
-          await api(`/api/cases/${existing.id}`, { method: "PUT", body: JSON.stringify({ name: data.name }) });
+          await api(`/api/cases/${existing.id}`, { method: "PUT", body: JSON.stringify(payload) });
           toast("Case updated");
         } else {
-          await api("/api/cases", { method: "POST", body: JSON.stringify({ name: data.name }) });
+          await api("/api/cases", { method: "POST", body: JSON.stringify(payload) });
           toast("Case created");
         }
         closeModal();
