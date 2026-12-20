@@ -146,7 +146,7 @@ func (s *Store) ListMaterials(ctx context.Context) ([]domain.Material, error) {
 		       ), 0))::int AS available_now,
 		       m.daily_rate_cents, (m.picture_data IS NOT NULL) AS has_picture, m.created_at
 		FROM materials m
-		LEFT JOIN material_tags t ON t.id = m.tag_id
+		LEFT JOIN tags t ON t.id = m.tag_id
 		LEFT JOIN event_material_requirements req ON req.material_id = m.id
 		LEFT JOIN events e ON e.id = req.event_id
 		GROUP BY m.id, t.id, t.name
@@ -208,7 +208,7 @@ func (s *Store) CreateMaterial(ctx context.Context, item domain.Material) (domai
 	}
 	item.AvailableNow = item.TotalQuantity
 	if item.TagID != "" {
-		if err := s.db.QueryRow(ctx, `SELECT name FROM material_tags WHERE id = $1`, item.TagID).Scan(&item.Tag); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT name FROM tags WHERE id = $1`, item.TagID).Scan(&item.Tag); err != nil {
 			return domain.Material{}, fmt.Errorf("load material tag: %w", err)
 		}
 	}
@@ -230,7 +230,7 @@ func (s *Store) UpdateMaterial(ctx context.Context, id string, item domain.Mater
 		return domain.Material{}, fmt.Errorf("update material: %w", err)
 	}
 	if item.TagID != "" {
-		if err := s.db.QueryRow(ctx, `SELECT name FROM material_tags WHERE id = $1`, item.TagID).Scan(&item.Tag); err != nil {
+		if err := s.db.QueryRow(ctx, `SELECT name FROM tags WHERE id = $1`, item.TagID).Scan(&item.Tag); err != nil {
 			return domain.Material{}, fmt.Errorf("load material tag: %w", err)
 		}
 	}
@@ -272,7 +272,7 @@ func (s *Store) DeleteMaterial(ctx context.Context, id string) error {
 }
 
 func (s *Store) ListTags(ctx context.Context) ([]domain.Tag, error) {
-	rows, err := s.db.Query(ctx, `SELECT id::text, name, created_at FROM material_tags ORDER BY name`)
+	rows, err := s.db.Query(ctx, `SELECT id::text, name, created_at FROM tags ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -289,7 +289,11 @@ func (s *Store) ListTags(ctx context.Context) ([]domain.Tag, error) {
 }
 
 func (s *Store) ListCases(ctx context.Context) ([]domain.Case, error) {
-	rows, err := s.db.Query(ctx, `SELECT id::text, number, name, created_at FROM cases ORDER BY created_at DESC`)
+	rows, err := s.db.Query(ctx, `
+		SELECT c.id::text, c.number, c.name, COALESCE(c.tag_id::text, ''), COALESCE(t.name, ''), c.created_at
+		FROM cases c
+		LEFT JOIN tags t ON t.id = c.tag_id
+		ORDER BY c.created_at DESC`)
 	if err != nil {
 		return nil, err
 	}
@@ -297,7 +301,7 @@ func (s *Store) ListCases(ctx context.Context) ([]domain.Case, error) {
 	cases := make([]domain.Case, 0)
 	for rows.Next() {
 		var c domain.Case
-		if err := rows.Scan(&c.ID, &c.Number, &c.Name, &c.CreatedAt); err != nil {
+		if err := rows.Scan(&c.ID, &c.Number, &c.Name, &c.TagID, &c.Tag, &c.CreatedAt); err != nil {
 			return nil, err
 		}
 		cases = append(cases, c)
@@ -305,12 +309,20 @@ func (s *Store) ListCases(ctx context.Context) ([]domain.Case, error) {
 	return cases, rows.Err()
 }
 
-func (s *Store) CreateCase(ctx context.Context, number, name string) (domain.Case, error) {
+func (s *Store) CreateCase(ctx context.Context, number, name, tagID string) (domain.Case, error) {
 	var c domain.Case
-	err := s.db.QueryRow(ctx,
-		`INSERT INTO cases (number, name) VALUES ($1, $2) ON CONFLICT (number) DO NOTHING RETURNING id::text, number, name, created_at`,
-		number, name,
-	).Scan(&c.ID, &c.Number, &c.Name, &c.CreatedAt)
+	err := s.db.QueryRow(ctx, `
+		WITH inserted AS (
+			INSERT INTO cases (number, name, tag_id)
+			VALUES ($1, $2, NULLIF($3, '')::uuid)
+			ON CONFLICT (number) DO NOTHING
+			RETURNING id, number, name, tag_id, created_at
+		)
+		SELECT i.id::text, i.number, i.name, COALESCE(i.tag_id::text, ''), COALESCE(t.name, ''), i.created_at
+		FROM inserted i
+		LEFT JOIN tags t ON t.id = i.tag_id`,
+		number, name, tagID,
+	).Scan(&c.ID, &c.Number, &c.Name, &c.TagID, &c.Tag, &c.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Case{}, domain.ErrAlreadyExists
 	}
@@ -320,12 +332,20 @@ func (s *Store) CreateCase(ctx context.Context, number, name string) (domain.Cas
 	return c, nil
 }
 
-func (s *Store) UpdateCase(ctx context.Context, id, name string) (domain.Case, error) {
+func (s *Store) UpdateCase(ctx context.Context, id, name, tagID string) (domain.Case, error) {
 	var c domain.Case
-	err := s.db.QueryRow(ctx,
-		`UPDATE cases SET name = $2 WHERE id = $1::uuid RETURNING id::text, number, name, created_at`,
-		id, name,
-	).Scan(&c.ID, &c.Number, &c.Name, &c.CreatedAt)
+	err := s.db.QueryRow(ctx, `
+		WITH updated AS (
+			UPDATE cases
+			SET name = $2, tag_id = NULLIF($3, '')::uuid
+			WHERE id = $1::uuid
+			RETURNING id, number, name, tag_id, created_at
+		)
+		SELECT u.id::text, u.number, u.name, COALESCE(u.tag_id::text, ''), COALESCE(t.name, ''), u.created_at
+		FROM updated u
+		LEFT JOIN tags t ON t.id = u.tag_id`,
+		id, name, tagID,
+	).Scan(&c.ID, &c.Number, &c.Name, &c.TagID, &c.Tag, &c.CreatedAt)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.Case{}, domain.ErrNotFound
 	}
@@ -488,7 +508,7 @@ func (s *Store) RemoveCaseMaterial(ctx context.Context, caseID, lineID string) e
 func (s *Store) CreateTag(ctx context.Context, name string) (domain.Tag, error) {
 	var tag domain.Tag
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO material_tags (name) VALUES ($1)
+		INSERT INTO tags (name) VALUES ($1)
 		ON CONFLICT (name) DO NOTHING
 		RETURNING id::text, name, created_at`, name,
 	).Scan(&tag.ID, &tag.Name, &tag.CreatedAt)
@@ -502,7 +522,7 @@ func (s *Store) CreateTag(ctx context.Context, name string) (domain.Tag, error) 
 }
 
 func (s *Store) DeleteTag(ctx context.Context, id string) error {
-	commandTag, err := s.db.Exec(ctx, `DELETE FROM material_tags WHERE id = $1`, id)
+	commandTag, err := s.db.Exec(ctx, `DELETE FROM tags WHERE id = $1`, id)
 	if err != nil {
 		return err
 	}
@@ -612,7 +632,7 @@ func (s *Store) ListAvailability(ctx context.Context, eventID string) ([]domain.
 		       GREATEST(0, m.total_quantity - COALESCE(SUM(req.quantity) FILTER (WHERE reserved.id IS NOT NULL), 0))::int AS available,
 		       m.daily_rate_cents, (m.picture_data IS NOT NULL) AS has_picture, m.created_at
 		FROM materials m
-		LEFT JOIN material_tags t ON t.id = m.tag_id
+		LEFT JOIN tags t ON t.id = m.tag_id
 		JOIN events target ON target.id = $1 AND target.status = 'confirmed'
 		LEFT JOIN event_material_requirements req ON req.material_id = m.id
 		LEFT JOIN events reserved ON reserved.id = req.event_id
@@ -685,7 +705,7 @@ func (s *Store) ListPackingLines(ctx context.Context, eventID string) ([]domain.
 		FROM events target
 		JOIN event_material_requirements current ON current.event_id = target.id
 		JOIN materials m ON m.id = current.material_id
-		LEFT JOIN material_tags t ON t.id = m.tag_id
+		LEFT JOIN tags t ON t.id = m.tag_id
 		LEFT JOIN packing_list_lines pl ON pl.event_id = target.id AND pl.material_id = m.id
 		WHERE target.id = $1 AND target.status = 'confirmed'
 		ORDER BY m.name`, eventID)
@@ -786,7 +806,7 @@ func (s *Store) eventMaterialStock(ctx context.Context, tx pgx.Tx, eventID, mate
 		       ), 0))::int
 		FROM events e
 		JOIN materials m ON m.id = $2::uuid
-		LEFT JOIN material_tags t ON t.id = m.tag_id
+		LEFT JOIN tags t ON t.id = m.tag_id
 		WHERE e.id = $1::uuid AND e.status = 'confirmed'`, eventID, materialID,
 	).Scan(&stock.eventName, &stock.materialName, &stock.sku, &stock.tag, &stock.total, &stock.available)
 	if errors.Is(err, pgx.ErrNoRows) {

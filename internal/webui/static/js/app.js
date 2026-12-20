@@ -14,6 +14,7 @@ async function renderPage() {
     if (state.page === "dashboard") return await renderDashboard();
     if (state.page === "materials") return renderMaterials();
     if (state.page === "cases") return state.selectedCase ? await renderCaseDetail() : renderCases();
+    if (state.page === "tags") return renderTagsPage();
     if (state.page === "events") return renderEvents();
     if (state.page === "sets") return state.selectedSet ? await renderSetDetail() : renderSets();
     if (state.page === "documents") return renderDocuments();
@@ -43,6 +44,7 @@ function headingButtons() {
   if (state.page === "events") return `<button class="button button-primary" data-action="add-event">＋ New event</button>`;
   if (state.page === "documents") return `<button class="button button-secondary" data-action="add-quote">＋ New quote</button><button class="button button-primary" data-action="add-invoice">＋ New invoice</button>`;
   if (state.page === "customers") return `<button class="button button-primary" data-action="add-customer">＋ New customer</button>`;
+  if (state.page === "tags") return `<button class="button button-primary" data-action="add-tag">＋ Add tag</button>`;
   if (state.page === "settings") return `<button class="button button-primary" data-action="edit-settings">Edit settings</button>`;
   return `<button class="button button-secondary" data-action="set-page" data-page="events">View calendar</button><button class="button button-primary" data-action="add-event">＋ New event</button>`;
 }

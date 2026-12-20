@@ -25,8 +25,8 @@ type TagRepository interface {
 
 type CaseRepository interface {
 	ListCases(context.Context) ([]domain.Case, error)
-	CreateCase(context.Context, string, string) (domain.Case, error)
-	UpdateCase(context.Context, string, string) (domain.Case, error)
+	CreateCase(context.Context, string, string, string) (domain.Case, error)
+	UpdateCase(context.Context, string, string, string) (domain.Case, error)
 	DeleteCase(context.Context, string) error
 	ListCaseMaterials(context.Context, string) ([]domain.CaseMaterial, error)
 	AddCaseMaterial(context.Context, string, string, int, []domain.CaseTransferSource, domain.ConflictResolution) (domain.CaseMaterial, error)
