@@ -111,7 +111,7 @@ function openCustomerModal(existing = null) {
       ${field("Phone", "phone", "text", false, "+49 ...", false, existing?.phone || "")}
       ${field("Street", "street", "text", false, "Musterstraße 1", false, existing?.street || "")}
       ${field("Postal code", "postal_code", "text", false, "71139", false, existing?.postal_code || "")}
-      ${field("City", "city", "text", false, "Aidlingen", false, existing?.city || "")}
+      ${field("City", "city", "text", false, "Berlin", false, existing?.city || "")}
       ${renderCountryField(selectedCountry)}
       ${field("VAT ID", "vat_id", "text", false, "DE123456789", false, existing?.vat_id || "")}
       ${field("Notes", "notes", "text", false, "Internal notes", false, existing?.notes || "")}

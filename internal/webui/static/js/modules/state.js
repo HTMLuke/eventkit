@@ -36,6 +36,7 @@ const titles = {
   customers: ["Customers", "Manage your customer database and their billing addresses."],
   users: ["User management", "Create and update normal user accounts."],
   tags: ["Tags", "Organize materials and cases with shared tags."],
+  settings: ["Workspace settings", "Organization details and EN 16931 billing defaults."]
 };
 
 const $ = (selector) => document.querySelector(selector);

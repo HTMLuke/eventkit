@@ -19,6 +19,13 @@ async function renderPage() {
     if (state.page === "sets") return state.selectedSet ? await renderSetDetail() : renderSets();
     if (state.page === "documents") return renderDocuments();
     if (state.page === "customers") return renderCustomers();
+    if (state.page === "settings") {
+      if (state.currentUser?.role !== "admin") {
+        state.page = "dashboard";
+        return await renderDashboard();
+      }
+      return await renderSettingsPage();
+    }
     if (state.page === "users") {
       state.users = await api("/api/users");
       return renderUsersPage();
@@ -38,6 +45,7 @@ function headingButtons() {
   if (state.page === "documents") return `<button class="button button-secondary" data-action="add-quote">＋ New quote</button><button class="button button-primary" data-action="add-invoice">＋ New invoice</button>`;
   if (state.page === "customers") return `<button class="button button-primary" data-action="add-customer">＋ New customer</button>`;
   if (state.page === "tags") return `<button class="button button-primary" data-action="add-tag">＋ Add tag</button>`;
+  if (state.page === "settings") return `<button class="button button-primary" data-action="edit-settings">Edit settings</button>`;
   return `<button class="button button-secondary" data-action="set-page" data-page="events">View calendar</button><button class="button button-primary" data-action="add-event">＋ New event</button>`;
 }
 
@@ -98,6 +106,9 @@ document.addEventListener("click", (event) => {
       break;
     case "add-customer":
       openCustomerModal();
+      break;
+    case "edit-settings":
+      openSettingsModal();
       break;
     case "edit-customer":
       openCustomerModal((state.customers || []).find((c) => String(c.id) === String(id)) || null);
