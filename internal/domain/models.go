@@ -118,6 +118,8 @@ type Case struct {
 	ID        string    `json:"id"`
 	Number    string    `json:"number"`
 	Name      string    `json:"name"`
+	TagID     string    `json:"tag_id,omitempty"`
+	Tag       string    `json:"tag"`
 	Quantity  int       `json:"quantity,omitempty"`
 	CreatedAt time.Time `json:"created_at"`
 }

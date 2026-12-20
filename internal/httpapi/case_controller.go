@@ -34,23 +34,25 @@ func (c *CaseController) list(w http.ResponseWriter, r *http.Request) {
 
 func (c *CaseController) create(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Name string `json:"name"`
+		Name  string `json:"name"`
+		TagID string `json:"tag_id"`
 	}
 	if !decodeBody(w, r, &input) {
 		return
 	}
-	result, err := c.service.CreateCase(r.Context(), input.Name)
+	result, err := c.service.CreateCase(r.Context(), input.Name, input.TagID)
 	respond(c.logger, w, result, err, http.StatusCreated)
 }
 
 func (c *CaseController) update(w http.ResponseWriter, r *http.Request) {
 	var input struct {
-		Name string `json:"name"`
+		Name  string `json:"name"`
+		TagID string `json:"tag_id"`
 	}
 	if !decodeBody(w, r, &input) {
 		return
 	}
-	result, err := c.service.UpdateCase(r.Context(), r.PathValue("id"), input.Name)
+	result, err := c.service.UpdateCase(r.Context(), r.PathValue("id"), input.Name, input.TagID)
 	respond(c.logger, w, result, err, http.StatusOK)
 }
 

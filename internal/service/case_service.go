@@ -14,8 +14,8 @@ import (
 
 type CaseService interface {
 	Cases(context.Context) ([]domain.Case, error)
-	CreateCase(context.Context, string) (domain.Case, error)
-	UpdateCase(context.Context, string, string) (domain.Case, error)
+	CreateCase(context.Context, string, string) (domain.Case, error)
+	UpdateCase(context.Context, string, string, string) (domain.Case, error)
 	DeleteCase(context.Context, string) error
 	CaseMaterials(context.Context, string) ([]domain.CaseMaterial, error)
 	AddCaseMaterial(context.Context, string, string, int, []domain.CaseTransferSource, domain.ConflictResolution) (domain.CaseMaterial, error)
@@ -34,8 +34,9 @@ func (s *caseService) Cases(ctx context.Context) ([]domain.Case, error) {
 	return s.repository.ListCases(ctx)
 }
 
-func (s *caseService) CreateCase(ctx context.Context, name string) (domain.Case, error) {
+func (s *caseService) CreateCase(ctx context.Context, name, tagID string) (domain.Case, error) {
 	name = strings.TrimSpace(name)
+	tagID = strings.TrimSpace(tagID)
 	if len(name) > 120 {
 		return domain.Case{}, domain.ErrInvalidInput
 	}
@@ -44,7 +45,7 @@ func (s *caseService) CreateCase(ctx context.Context, name string) (domain.Case,
 		if err != nil {
 			return domain.Case{}, err
 		}
-		created, err := s.repository.CreateCase(ctx, number, name)
+		created, err := s.repository.CreateCase(ctx, number, name, tagID)
 		if errors.Is(err, domain.ErrAlreadyExists) {
 			continue
 		}
@@ -53,13 +54,14 @@ func (s *caseService) CreateCase(ctx context.Context, name string) (domain.Case,
 	return domain.Case{}, fmt.Errorf("generate unique case number: %w", domain.ErrAlreadyExists)
 }
 
-func (s *caseService) UpdateCase(ctx context.Context, id, name string) (domain.Case, error) {
+func (s *caseService) UpdateCase(ctx context.Context, id, name, tagID string) (domain.Case, error) {
 	id = strings.TrimSpace(id)
 	name = strings.TrimSpace(name)
+	tagID = strings.TrimSpace(tagID)
 	if id == "" || len(name) > 120 {
 		return domain.Case{}, domain.ErrInvalidInput
 	}
-	return s.repository.UpdateCase(ctx, id, name)
+	return s.repository.UpdateCase(ctx, id, name, tagID)
 }
 
 func (s *caseService) DeleteCase(ctx context.Context, id string) error {
