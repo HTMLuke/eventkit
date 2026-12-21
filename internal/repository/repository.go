@@ -113,6 +113,11 @@ type SetRepository interface {
 	RemoveSetItem(context.Context, string, string) error
 }
 
+type SettingsRepository interface {
+	GetWorkspaceSettings(context.Context) (domain.WorkspaceSettings, error)
+	SaveWorkspaceSettings(context.Context, domain.WorkspaceSettings) (domain.WorkspaceSettings, error)
+}
+
 type Store interface {
 	MaterialRepository
 	TagRepository
@@ -124,4 +129,5 @@ type Store interface {
 	DashboardRepository
 	UserRepository
 	CustomerRepository
+	SettingsRepository
 }

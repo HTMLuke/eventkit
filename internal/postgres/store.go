@@ -2488,3 +2488,118 @@ func (s *Store) DeleteCustomer(ctx context.Context, id string) error {
 	}
 	return nil
 }
+
+func (s *Store) GetWorkspaceSettings(ctx context.Context) (domain.WorkspaceSettings, error) {
+	var out domain.WorkspaceSettings
+	err := s.db.QueryRow(ctx, `
+		SELECT
+			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
+			billing_profile, billing_default_currency, billing_iban, billing_bic,
+			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason
+		FROM workspace_settings
+		WHERE id = 1
+	`).Scan(
+		&out.Organization.Name,
+		&out.Organization.Street,
+		&out.Organization.PostalCode,
+		&out.Organization.City,
+		&out.Organization.CountryCode,
+		&out.Organization.VATID,
+		&out.Organization.Email,
+		&out.Organization.Phone,
+		&out.Billing.Profile,
+		&out.Billing.DefaultCurrency,
+		&out.Billing.IBAN,
+		&out.Billing.BIC,
+		&out.Billing.EndpointID,
+		&out.Billing.EndpointScheme,
+		&out.Billing.ZeroTaxCategory,
+		&out.Billing.TaxExemptionReason,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.WorkspaceSettings{}, domain.ErrNotFound
+	}
+	if err != nil {
+		return domain.WorkspaceSettings{}, err
+	}
+	return out, nil
+}
+
+func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.WorkspaceSettings) (domain.WorkspaceSettings, error) {
+	var out domain.WorkspaceSettings
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO workspace_settings (
+			id,
+			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
+			billing_profile, billing_default_currency, billing_iban, billing_bic,
+			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason,
+			updated_at
+		) VALUES (
+			1,
+			$1, $2, $3, $4, $5, $6, $7, $8,
+			$9, $10, $11, $12,
+			$13, $14, $15, $16,
+			now()
+		)
+		ON CONFLICT (id) DO UPDATE SET
+			org_name = EXCLUDED.org_name,
+			org_street = EXCLUDED.org_street,
+			org_postal_code = EXCLUDED.org_postal_code,
+			org_city = EXCLUDED.org_city,
+			org_country_code = EXCLUDED.org_country_code,
+			org_vat_id = EXCLUDED.org_vat_id,
+			org_email = EXCLUDED.org_email,
+			org_phone = EXCLUDED.org_phone,
+			billing_profile = EXCLUDED.billing_profile,
+			billing_default_currency = EXCLUDED.billing_default_currency,
+			billing_iban = EXCLUDED.billing_iban,
+			billing_bic = EXCLUDED.billing_bic,
+			billing_endpoint_id = EXCLUDED.billing_endpoint_id,
+			billing_endpoint_scheme = EXCLUDED.billing_endpoint_scheme,
+			billing_zero_tax_category = EXCLUDED.billing_zero_tax_category,
+			billing_tax_exemption_reason = EXCLUDED.billing_tax_exemption_reason,
+			updated_at = now()
+		RETURNING
+			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
+			billing_profile, billing_default_currency, billing_iban, billing_bic,
+			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason
+	`,
+		settings.Organization.Name,
+		settings.Organization.Street,
+		settings.Organization.PostalCode,
+		settings.Organization.City,
+		settings.Organization.CountryCode,
+		settings.Organization.VATID,
+		settings.Organization.Email,
+		settings.Organization.Phone,
+		settings.Billing.Profile,
+		settings.Billing.DefaultCurrency,
+		settings.Billing.IBAN,
+		settings.Billing.BIC,
+		settings.Billing.EndpointID,
+		settings.Billing.EndpointScheme,
+		settings.Billing.ZeroTaxCategory,
+		settings.Billing.TaxExemptionReason,
+	).Scan(
+		&out.Organization.Name,
+		&out.Organization.Street,
+		&out.Organization.PostalCode,
+		&out.Organization.City,
+		&out.Organization.CountryCode,
+		&out.Organization.VATID,
+		&out.Organization.Email,
+		&out.Organization.Phone,
+		&out.Billing.Profile,
+		&out.Billing.DefaultCurrency,
+		&out.Billing.IBAN,
+		&out.Billing.BIC,
+		&out.Billing.EndpointID,
+		&out.Billing.EndpointScheme,
+		&out.Billing.ZeroTaxCategory,
+		&out.Billing.TaxExemptionReason,
+	)
+	if err != nil {
+		return domain.WorkspaceSettings{}, err
+	}
+	return out, nil
+}

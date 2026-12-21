@@ -247,6 +247,33 @@ type CustomerInput struct {
 	Notes       string `json:"notes"`
 }
 
+type OrganizationSettings struct {
+	Name        string `json:"name"`
+	Street      string `json:"street"`
+	PostalCode  string `json:"postal_code"`
+	City        string `json:"city"`
+	CountryCode string `json:"country_code"`
+	VATID       string `json:"vat_id"`
+	Email       string `json:"email"`
+	Phone       string `json:"phone"`
+}
+
+type BillingSettings struct {
+	Profile            string `json:"profile"`
+	DefaultCurrency    string `json:"default_currency"`
+	IBAN               string `json:"iban"`
+	BIC                string `json:"bic"`
+	EndpointID         string `json:"endpoint_id"`
+	EndpointScheme     string `json:"endpoint_scheme"`
+	ZeroTaxCategory    string `json:"zero_tax_category"`
+	TaxExemptionReason string `json:"tax_exemption_reason"`
+}
+
+type WorkspaceSettings struct {
+	Organization OrganizationSettings `json:"organization"`
+	Billing      BillingSettings      `json:"billing"`
+}
+
 func CalculateTaxCents(netCents int64, rateBPS int) int64 {
 	return (netCents/10000)*int64(rateBPS) + ((netCents%10000)*int64(rateBPS)+5000)/10000
 }

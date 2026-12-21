@@ -1,6 +1,8 @@
 package httpapi
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -13,22 +15,65 @@ import (
 )
 
 type SellerConfig struct {
-	Name        string
-	Street      string
-	PostalCode  string
-	City        string
-	CountryCode string
-	VATID       string
+	Name               string
+	Street             string
+	PostalCode         string
+	City               string
+	CountryCode        string
+	VATID              string
+	Email              string
+	Phone              string
+	IBAN               string
+	BIC                string
+	EndpointID         string
+	EndpointScheme     string
+	ZeroTaxCategory    string
+	TaxExemptionReason string
 }
 
 type DocumentController struct {
-	service service.DocumentService
-	logger  *slog.Logger
-	seller  SellerConfig
+	service  service.DocumentService
+	settings service.SettingsService
+	logger   *slog.Logger
+	seller   SellerConfig
 }
 
 func NewDocumentController(app service.DocumentService, logger *slog.Logger, seller SellerConfig) *DocumentController {
 	return &DocumentController{service: app, logger: logger, seller: seller}
+}
+
+func (c *DocumentController) WithSettings(settings service.SettingsService) *DocumentController {
+	c.settings = settings
+	return c
+}
+
+func (c *DocumentController) resolveSeller(ctx context.Context) SellerConfig {
+	if c.settings == nil {
+		return c.seller
+	}
+	ws, err := c.settings.Get(ctx)
+	if err != nil {
+		if !errors.Is(err, domain.ErrNotFound) {
+			c.logger.Warn("load workspace settings for document export, using fallback", "error", err)
+		}
+		return c.seller
+	}
+	return SellerConfig{
+		Name:               ws.Organization.Name,
+		Street:             ws.Organization.Street,
+		PostalCode:         ws.Organization.PostalCode,
+		City:               ws.Organization.City,
+		CountryCode:        ws.Organization.CountryCode,
+		VATID:              ws.Organization.VATID,
+		Email:              ws.Organization.Email,
+		Phone:              ws.Organization.Phone,
+		IBAN:               ws.Billing.IBAN,
+		BIC:                ws.Billing.BIC,
+		EndpointID:         ws.Billing.EndpointID,
+		EndpointScheme:     ws.Billing.EndpointScheme,
+		ZeroTaxCategory:    ws.Billing.ZeroTaxCategory,
+		TaxExemptionReason: ws.Billing.TaxExemptionReason,
+	}
 }
 
 func (c *DocumentController) RegisterRoutes(mux *http.ServeMux) {
@@ -67,10 +112,11 @@ func (c *DocumentController) exportUBL(w http.ResponseWriter, r *http.Request) {
 		respond(c.logger, w, nil, err, http.StatusOK)
 		return
 	}
+	seller := c.resolveSeller(r.Context())
 	filename := strings.ReplaceAll(doc.Number, "/", "-") + ".xml"
 	w.Header().Set("Content-Type", "application/xml; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf(`attachment; filename="%s"`, filename))
-	if _, err := io.WriteString(w, buildUBL(doc, c.seller)); err != nil {
+	if _, err := io.WriteString(w, buildUBL(doc, seller)); err != nil {
 		c.logger.Error("write UBL document", "error", err, "document_id", doc.ID)
 	}
 }
@@ -81,9 +127,10 @@ func (c *DocumentController) exportPDF(w http.ResponseWriter, r *http.Request) {
 		respond(c.logger, w, nil, err, http.StatusOK)
 		return
 	}
+	seller := c.resolveSeller(r.Context())
 	content, err := pdfinvoice.Generate(doc, pdfinvoice.Seller{
-		Name: c.seller.Name, Street: c.seller.Street, PostalCode: c.seller.PostalCode,
-		City: c.seller.City, CountryCode: c.seller.CountryCode,
+		Name: seller.Name, Street: seller.Street, PostalCode: seller.PostalCode,
+		City: seller.City, CountryCode: seller.CountryCode,
 	})
 	if err != nil {
 		c.logger.Error("generate document PDF", "error", err, "document_id", doc.ID)
