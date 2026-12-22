@@ -234,7 +234,7 @@ func percent(bps int) string {
 
 func taxCategoryFor(bps int, zeroCategory string) string {
 	if bps == 0 {
-		if zeroCategory != "" {
+		if zeroCategory != "" && zeroCategory != "NONE" {
 			return zeroCategory
 		}
 		return "Z"

@@ -49,6 +49,7 @@ func (s *settingsService) Save(ctx context.Context, input domain.WorkspaceSettin
 	billing := domain.BillingSettings{
 		Profile:            strings.TrimSpace(input.Billing.Profile),
 		DefaultCurrency:    strings.ToUpper(strings.TrimSpace(input.Billing.DefaultCurrency)),
+		Language:           strings.ToLower(strings.TrimSpace(input.Billing.Language)),
 		IBAN:               strings.TrimSpace(input.Billing.IBAN),
 		BIC:                strings.ToUpper(strings.TrimSpace(input.Billing.BIC)),
 		EndpointID:         strings.TrimSpace(input.Billing.EndpointID),
@@ -65,6 +66,14 @@ func (s *settingsService) Save(ctx context.Context, input domain.WorkspaceSettin
 	if len(billing.DefaultCurrency) != 3 {
 		return domain.WorkspaceSettings{}, domain.ErrInvalidInput
 	}
+	if billing.Language == "" {
+		billing.Language = "de"
+	}
+	switch billing.Language {
+	case "de", "en":
+	default:
+		return domain.WorkspaceSettings{}, domain.ErrInvalidInput
+	}
 	if billing.EndpointScheme == "" {
 		billing.EndpointScheme = "EM"
 	}
@@ -72,7 +81,7 @@ func (s *settingsService) Save(ctx context.Context, input domain.WorkspaceSettin
 		billing.ZeroTaxCategory = "Z"
 	}
 	switch billing.ZeroTaxCategory {
-	case "Z", "E", "AE", "K":
+	case "NONE", "Z", "E", "AE", "K":
 	default:
 		return domain.WorkspaceSettings{}, domain.ErrInvalidInput
 	}

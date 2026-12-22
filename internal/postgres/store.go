@@ -2494,7 +2494,7 @@ func (s *Store) GetWorkspaceSettings(ctx context.Context) (domain.WorkspaceSetti
 	err := s.db.QueryRow(ctx, `
 		SELECT
 			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
-			billing_profile, billing_default_currency, billing_iban, billing_bic,
+			billing_profile, billing_default_currency, billing_language, billing_iban, billing_bic,
 			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason
 		FROM workspace_settings
 		WHERE id = 1
@@ -2509,6 +2509,7 @@ func (s *Store) GetWorkspaceSettings(ctx context.Context) (domain.WorkspaceSetti
 		&out.Organization.Phone,
 		&out.Billing.Profile,
 		&out.Billing.DefaultCurrency,
+		&out.Billing.Language,
 		&out.Billing.IBAN,
 		&out.Billing.BIC,
 		&out.Billing.EndpointID,
@@ -2531,14 +2532,14 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		INSERT INTO workspace_settings (
 			id,
 			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
-			billing_profile, billing_default_currency, billing_iban, billing_bic,
+			billing_profile, billing_default_currency, billing_language, billing_iban, billing_bic,
 			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason,
 			updated_at
 		) VALUES (
 			1,
 			$1, $2, $3, $4, $5, $6, $7, $8,
-			$9, $10, $11, $12,
-			$13, $14, $15, $16,
+			$9, $10, $11, $12, $13,
+			$14, $15, $16, $17,
 			now()
 		)
 		ON CONFLICT (id) DO UPDATE SET
@@ -2552,6 +2553,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 			org_phone = EXCLUDED.org_phone,
 			billing_profile = EXCLUDED.billing_profile,
 			billing_default_currency = EXCLUDED.billing_default_currency,
+			billing_language = EXCLUDED.billing_language,
 			billing_iban = EXCLUDED.billing_iban,
 			billing_bic = EXCLUDED.billing_bic,
 			billing_endpoint_id = EXCLUDED.billing_endpoint_id,
@@ -2561,7 +2563,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 			updated_at = now()
 		RETURNING
 			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
-			billing_profile, billing_default_currency, billing_iban, billing_bic,
+			billing_profile, billing_default_currency, billing_language, billing_iban, billing_bic,
 			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason
 	`,
 		settings.Organization.Name,
@@ -2574,6 +2576,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		settings.Organization.Phone,
 		settings.Billing.Profile,
 		settings.Billing.DefaultCurrency,
+		settings.Billing.Language,
 		settings.Billing.IBAN,
 		settings.Billing.BIC,
 		settings.Billing.EndpointID,
@@ -2591,6 +2594,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		&out.Organization.Phone,
 		&out.Billing.Profile,
 		&out.Billing.DefaultCurrency,
+		&out.Billing.Language,
 		&out.Billing.IBAN,
 		&out.Billing.BIC,
 		&out.Billing.EndpointID,

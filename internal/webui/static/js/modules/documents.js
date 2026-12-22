@@ -25,7 +25,8 @@ function addDocumentLine(line = {}) {
 
 function openDocumentModal(kind, options = {}) {
   const event = options.event;
-  const body = `${event ? `<input type="hidden" name="event_id" value="${escapeHTML(event.id)}"><p class="event-invoice-note">Invoice linked to <strong>${escapeHTML(event.name)}</strong>. Add the customer's billing address before saving.</p>` : ""}
+  const dateLabel = kind === "quote" ? "Valid until" : "Due date";
+  const body = `${event ? `<input type="hidden" name="event_id" value="${escapeHTML(event.id)}"><p class="event-invoice-note">${kind === "quote" ? "Quote" : "Invoice"} linked to <strong>${escapeHTML(event.name)}</strong>. Add the customer's billing address before saving.</p>` : ""}
   <div class="form-grid">
     ${field("Customer / company", "customer_name", "text", true, "", false, event?.customer_name || "")}
     <div class="field"><label for="customer_email">Email</label><input id="customer_email" name="customer_email" class="form-control" type="email"></div>
@@ -34,7 +35,7 @@ function openDocumentModal(kind, options = {}) {
     ${field("City", "city", "text", true)}
     ${field("Country code", "country_code", "text", true, "DE", false, "DE")}
     ${field("Currency", "currency", "text", true, "EUR", false, "EUR")}
-    ${field("Due date", "due_date", "date", false)}
+    ${field(dateLabel, "due_date", "date", false)}
   </div><div class="line-editor-head" style="margin-top:19px"><strong>Items</strong><button type="button" class="text-button" data-action="add-document-line">＋ Add line</button></div><div id="document-lines"></div>`;
   openModal(event ? `New ${kind} for ${event.name}` : `New ${kind}`, "Add customer details and at least one line item.", body, `Create ${kind}`, async (event) => {
     event.preventDefault();

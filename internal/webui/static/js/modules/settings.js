@@ -46,6 +46,7 @@ async function renderSettingsPage() {
         <table>
           <tbody>
             <tr><td><strong>Profile / Currency</strong></td><td>${escapeHTML(billing.profile || "en16931-ubl")} · ${escapeHTML(billing.default_currency || "EUR")}</td></tr>
+            <tr><td><strong>Invoice language</strong></td><td>${billing.language === "en" ? "English" : "Deutsch"}</td></tr>
             <tr><td><strong>IBAN / BIC</strong></td><td>${escapeHTML([billing.iban, billing.bic].filter(Boolean).join(" · ") || "—")}</td></tr>
             <tr><td><strong>Endpoint ID / Scheme</strong></td><td>${escapeHTML([billing.endpoint_id, billing.endpoint_scheme].filter(Boolean).join(" · ") || "—")}</td></tr>
             <tr><td><strong>0% VAT category</strong></td><td>${escapeHTML(billing.zero_tax_category || "Z")}${billing.tax_exemption_reason ? ` · ${escapeHTML(billing.tax_exemption_reason)}` : ""}</td></tr>
@@ -75,7 +76,23 @@ function openSettingsModal() {
     ${field("Endpoint ID", "billing_endpoint_id", "text", false, "billing@example.com", false, billing.endpoint_id || "")}
     ${field("Endpoint scheme", "billing_endpoint_scheme", "text", false, "EM", false, billing.endpoint_scheme || "EM")}
     ${field("Default currency", "billing_default_currency", "text", true, "EUR", false, billing.default_currency || "EUR")}
-    ${field("0% VAT category (Z, E, AE, K)", "billing_zero_tax_category", "text", false, "Z", false, billing.zero_tax_category || "Z")}
+    <label class="field">
+      <span>Invoice language</span>
+      <select name="billing_language" class="form-control" required>
+        <option value="de"${(billing.language || "de") === "de" ? " selected" : ""}>Deutsch</option>
+        <option value="en"${billing.language === "en" ? " selected" : ""}>English</option>
+      </select>
+    </label>
+    <label class="field">
+      <span>0% VAT category</span>
+      <select name="billing_zero_tax_category" class="form-control" required>
+        <option value="NONE"${(billing.zero_tax_category || "Z") === "NONE" ? " selected" : ""}>None — Standard 19% VAT</option>
+        <option value="Z"${(billing.zero_tax_category || "Z") === "Z" ? " selected" : ""}>Z — Zero-rated (0%)</option>
+        <option value="E"${billing.zero_tax_category === "E" ? " selected" : ""}>E — Exempt from tax</option>
+        <option value="AE"${billing.zero_tax_category === "AE" ? " selected" : ""}>AE — Reverse charge</option>
+        <option value="K"${billing.zero_tax_category === "K" ? " selected" : ""}>K — Intra-Community supply</option>
+      </select>
+    </label>
     ${field("Tax exemption reason", "billing_tax_exemption_reason", "text", false, "Optional code or note", true, billing.tax_exemption_reason || "")}
   </div>`;
 
@@ -96,6 +113,7 @@ function openSettingsModal() {
       billing: {
         profile: billing.profile || "en16931-ubl",
         default_currency: (data.billing_default_currency || "EUR").trim().toUpperCase(),
+        language: (data.billing_language || "de").trim().toLowerCase(),
         iban: (data.billing_iban || "").trim(),
         bic: (data.billing_bic || "").trim().toUpperCase(),
         endpoint_id: (data.billing_endpoint_id || "").trim(),

@@ -261,6 +261,7 @@ type OrganizationSettings struct {
 type BillingSettings struct {
 	Profile            string `json:"profile"`
 	DefaultCurrency    string `json:"default_currency"`
+	Language           string `json:"language"`
 	IBAN               string `json:"iban"`
 	BIC                string `json:"bic"`
 	EndpointID         string `json:"endpoint_id"`

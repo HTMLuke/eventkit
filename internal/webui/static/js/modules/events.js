@@ -213,7 +213,7 @@ async function renderPackingList() {
 
   $("#page-heading").textContent = "";
   $("#content").innerHTML = `
-    <div class="packing-heading"><button class="back-button" data-action="back-to-events">←</button><div><h2>${escapeHTML(event.name)}</h2><p>${escapeHTML(event.customer_name)} · ${escapeHTML(event.location)} · ${shortDate(event.starts_on)} – ${shortDate(event.ends_on)}</p></div><button class="button button-primary" data-action="invoice-from-event" data-event-id="${escapeHTML(event.id)}">Create invoice</button></div>
+    <div class="packing-heading"><button class="back-button" data-action="back-to-events">←</button><div><h2>${escapeHTML(event.name)}</h2><p>${escapeHTML(event.customer_name)} · ${escapeHTML(event.location)} · ${shortDate(event.starts_on)} – ${shortDate(event.ends_on)}</p></div><div style="display:flex;gap:8px;flex:0 0 auto;justify-content:flex-end"><button class="button button-secondary" data-action="quote-from-event" data-event-id="${escapeHTML(event.id)}">Create quote</button><button class="button button-primary" data-action="invoice-from-event" data-event-id="${escapeHTML(event.id)}">Create invoice</button></div></div>
     <section class="panel"><div class="panel-header"><div><div class="panel-title">Packing list</div><div class="panel-subtitle">Equipment reserved for this event</div></div><span class="badge">${(lines || []).reduce((sum, line) => sum + line.quantity, 0)} units</span></div>
     <div class="case-detail-grid">
       <div class="case-panel-box">
@@ -718,7 +718,7 @@ function fillInvoiceCustomerFields(customer, event) {
   setVal(["#due_date", '[name="due_date"]', '[type="date"]'], getDefaultDueDate(14));
 }
 
-async function openInvoiceFromEvent(eventID) {
+async function openInvoiceFromEvent(eventID, kind = "invoice") {
   const event = state.events.find((item) => item.id === eventID);
   if (!event) {
     console.warn("[openInvoiceFromEvent] Event not found", { eventID });
@@ -837,7 +837,7 @@ async function openInvoiceFromEvent(eventID) {
     }
 
     const customerID = customer?.id ?? event?.customer_id ?? null;
-    openDocumentModal("invoice", { event, customer, customer_id: customerID, lines });
+    openDocumentModal(kind, { event, customer, customer_id: customerID, lines });
 
     // Kurz warten, falls das Modal asynchron/im nächsten Tick rendert
     requestAnimationFrame(() => {

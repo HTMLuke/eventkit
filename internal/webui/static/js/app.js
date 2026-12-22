@@ -207,7 +207,10 @@ document.addEventListener("click", (event) => {
       openPackingList(target.dataset.eventId);
       break;
     case "invoice-from-event":
-      openInvoiceFromEvent(target.dataset.eventId);
+      openInvoiceFromEvent(target.dataset.eventId, "invoice");
+      break;
+    case "quote-from-event":
+      openInvoiceFromEvent(target.dataset.eventId, "quote");
       break;
     case "back-to-events":
       state.selectedEvent = null;
