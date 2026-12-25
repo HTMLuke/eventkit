@@ -42,7 +42,7 @@ function headingButtons() {
   if (state.page === "cases") return `<button class="button button-primary" data-action="add-case">＋ New case</button>`;
   if (state.page === "sets") return `<button class="button button-primary" data-action="add-set">＋ New set</button>`;
   if (state.page === "events") return `<button class="button button-primary" data-action="add-event">＋ New event</button>`;
-  if (state.page === "documents") return `<button class="button button-secondary" data-action="add-quote">＋ New quote</button><button class="button button-primary" data-action="add-invoice">＋ New invoice</button>`;
+  if (state.page === "documents") return `${state.currentUser?.role === "admin" ? `<button class="button button-secondary" data-action="edit-document-texts">Settings</button>` : ""}<button class="button button-secondary" data-action="add-quote">＋ New quote</button><button class="button button-primary" data-action="add-invoice">＋ New invoice</button>`;
   if (state.page === "customers") return `<button class="button button-primary" data-action="add-customer">＋ New customer</button>`;
   if (state.page === "tags") return `<button class="button button-primary" data-action="add-tag">＋ Add tag</button>`;
   if (state.page === "settings") return `<button class="button button-primary" data-action="edit-settings">Edit settings</button>`;
@@ -176,6 +176,9 @@ document.addEventListener("click", (event) => {
     case "add-event":
       openEventModal();
       break;
+    case "edit-document-texts":
+      openDocumentTextSettingsModal();
+      break;
     case "add-quote":
       openDocumentModal("quote");
       break;
@@ -207,7 +210,10 @@ document.addEventListener("click", (event) => {
       openPackingList(target.dataset.eventId);
       break;
     case "invoice-from-event":
-      openInvoiceFromEvent(target.dataset.eventId);
+      openInvoiceFromEvent(target.dataset.eventId, "invoice");
+      break;
+    case "quote-from-event":
+      openInvoiceFromEvent(target.dataset.eventId, "quote");
       break;
     case "back-to-events":
       state.selectedEvent = null;

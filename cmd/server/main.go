@@ -86,16 +86,19 @@ func run(logger *slog.Logger) error {
 	if err != nil {
 		return fmt.Errorf("parse AUTH_COOKIE_SECURE: %w", err)
 	}
+	settingsService := service.NewSettingsService(store)
+	eventService := service.NewEventService(store)
 	handler := httpapi.NewRouter(logger, auth, cookieSecure,
 		httpapi.NewDashboardController(service.NewDashboardService(store), logger),
 		httpapi.NewMaterialController(service.NewMaterialService(store), logger),
-		httpapi.NewEventController(service.NewEventService(store), logger),
+		httpapi.NewEventController(eventService, logger),
 		httpapi.NewPackingController(service.NewPackingService(store), logger),
-		httpapi.NewDocumentController(service.NewDocumentService(store), logger, httpapiSeller()),
+		httpapi.NewDocumentController(service.NewDocumentService(store), logger, httpapiSeller()).WithSettings(settingsService).WithEvents(eventService),
 		httpapi.NewTagController(service.NewTagService(store), logger),
 		httpapi.NewCaseController(service.NewCaseService(store), logger),
 		httpapi.NewCustomerController(service.NewCustomerService(store), logger),
 		httpapi.NewSetController(service.NewSetService(store), logger),
+		httpapi.NewSettingsController(settingsService, logger),
 	)
 	server := &http.Server{
 		Addr:              env("HTTP_ADDR", ":8080"),

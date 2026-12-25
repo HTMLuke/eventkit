@@ -1,0 +1,20 @@
+CREATE TABLE IF NOT EXISTS workspace_settings (
+    id SMALLINT PRIMARY KEY CHECK (id = 1),
+    org_name TEXT NOT NULL DEFAULT '',
+    org_street TEXT NOT NULL DEFAULT '',
+    org_postal_code TEXT NOT NULL DEFAULT '',
+    org_city TEXT NOT NULL DEFAULT '',
+    org_country_code TEXT NOT NULL DEFAULT 'DE',
+    org_vat_id TEXT NOT NULL DEFAULT '',
+    org_email TEXT NOT NULL DEFAULT '',
+    org_phone TEXT NOT NULL DEFAULT '',
+    billing_profile TEXT NOT NULL DEFAULT 'en16931-ubl',
+    billing_default_currency TEXT NOT NULL DEFAULT 'EUR',
+    billing_iban TEXT NOT NULL DEFAULT '',
+    billing_bic TEXT NOT NULL DEFAULT '',
+    billing_endpoint_id TEXT NOT NULL DEFAULT '',
+    billing_endpoint_scheme TEXT NOT NULL DEFAULT 'EM',
+    billing_zero_tax_category TEXT NOT NULL DEFAULT 'Z',
+    billing_tax_exemption_reason TEXT NOT NULL DEFAULT '',
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);

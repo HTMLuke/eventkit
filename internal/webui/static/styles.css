@@ -316,6 +316,9 @@ td:first-child { color: #293648; font-weight: 600; }
   .page-heading { align-items: flex-start; flex-direction: column; gap: 13px; margin-bottom: 19px; }
   .heading-actions { width: 100%; flex-wrap: wrap; }
   .heading-actions .button { flex: 1 1 140px; }
+  .heading-actions [data-action="add-invoice"] { order: 1; }
+  .heading-actions [data-action="add-quote"] { order: 2; }
+  .heading-actions [data-action="edit-document-texts"] { order: 3; }
   .stat-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; }
   .stat-card { min-width: 0; padding: 13px; min-height: 100px; }
   .stat-number { font-size: 22px; }
@@ -331,8 +334,24 @@ td:first-child { color: #293648; font-weight: 600; }
   .packing-tools .section-tools { display: grid; grid-template-columns: minmax(0, 1fr) 68px; }
   .packing-tools .section-tools select { width: 100% !important; grid-column: 1 / -1; }
   .packing-tools .section-tools .button { grid-column: 1 / -1; }
-  .table-wrap { max-width: 100%; overscroll-behavior-x: contain; }
-  .table-actions { flex-wrap: wrap; }
+  .table-wrap { max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain; }
+  .table-wrap th, .table-wrap td { padding: 10px 12px; font-size: 12px; }
+  .table-wrap .doc-number, .table-wrap .badge { white-space: nowrap; }
+  .table-actions { flex-wrap: nowrap; gap: 6px; }
+  .table-actions .button-small { white-space: nowrap; padding: 0 10px; }
+  .documents-table, .documents-table tbody, .documents-table tr, .documents-table td { display: block; width: 100%; }
+  .documents-table thead { display: none; }
+  .documents-table tr { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .documents-table tr:last-child { border-bottom: 0; }
+  .documents-table td { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 4px 0; border: 0; text-align: right; }
+  .documents-table td[data-label="Customer"] { flex-wrap: wrap; }
+  .documents-table td[data-label="Customer"] .sku-label { flex-basis: 100%; text-align: right; margin-top: -2px; }
+  .documents-table td::before { content: attr(data-label); color: var(--muted); font-size: 11px; font-weight: 600; text-align: left; }
+  .documents-table td.doc-actions-cell { display: block; padding-top: 10px; }
+  .documents-table td.doc-actions-cell::before { display: none; }
+  .documents-table .table-actions { flex-wrap: wrap; gap: 8px; }
+  .documents-table .table-actions .button-small { flex: 1 1 auto; justify-content: center; }
+  .documents-table .table-actions .delete-button { margin-left: auto; }
   .event-card-actions { flex-wrap: wrap; justify-content: flex-end; }
   .modal-backdrop { align-items: center; padding: 8px; }
   .modal { width: 100%; max-height: calc(100vh - 16px); max-height: calc(100dvh - 16px); border-radius: 13px 13px 8px 8px; }
