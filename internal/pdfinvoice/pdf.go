@@ -28,6 +28,14 @@ type Seller struct {
 	TaxExemptionReason string
 	Language           string
 	EventName          string
+	QuoteIntroDE       string
+	QuoteOutroDE       string
+	QuoteIntroEN       string
+	QuoteOutroEN       string
+	InvoiceIntroDE     string
+	InvoiceOutroDE     string
+	InvoiceIntroEN     string
+	InvoiceOutroEN     string
 }
 
 type labels struct {
@@ -228,12 +236,22 @@ func Generate(doc domain.Document, seller Seller) ([]byte, error) {
 	pdf.Ln(6)
 	isEN := strings.EqualFold(strings.TrimSpace(seller.Language), "en")
 	eventTitle := strings.TrimSpace(seller.EventName)
+	salutation := "Sehr geehrte Damen und Herren,"
+	if isEN {
+		salutation = "Dear Sir or Madam,"
+	}
 	if doc.Kind == "quote" {
 		subject := "Angebot " + doc.Number
-		intro := "Sehr geehrte Damen und Herren,\nvielen Dank für Ihre Anfrage. Für Ihre Veranstaltung biete ich Ihnen wie folgt an:"
+		bodyText := strings.TrimSpace(seller.QuoteIntroDE)
+		if bodyText == "" {
+			bodyText = "vielen Dank für Ihre Anfrage. Für Ihre Veranstaltung biete ich Ihnen wie folgt an:"
+		}
 		if isEN {
 			subject = "Quote " + doc.Number
-			intro = "Dear Sir or Madam,\nthank you for your inquiry. For your event, we are pleased to offer the following:"
+			bodyText = strings.TrimSpace(seller.QuoteIntroEN)
+			if bodyText == "" {
+				bodyText = "thank you for your inquiry. For your event, we are pleased to offer the following:"
+			}
 		}
 		if eventTitle != "" {
 			if isEN {
@@ -248,12 +266,20 @@ func Generate(doc domain.Document, seller Seller) ([]byte, error) {
 		pdf.Ln(1)
 		pdf.SetFont("Arial", "", 9.5)
 		pdf.SetTextColor(62, 74, 91)
-		pdf.MultiCell(180, 5, text(intro), "", "L", false)
+		pdf.MultiCell(180, 5, text(salutation+"\n"+bodyText), "", "L", false)
 		pdf.Ln(4)
 	} else {
 		subject := "Rechnung " + doc.Number
+		bodyText := strings.TrimSpace(seller.InvoiceIntroDE)
+		if bodyText == "" {
+			bodyText = "für die erbrachten Leistungen berechnen wir Ihnen wie folgt:"
+		}
 		if isEN {
 			subject = "Invoice " + doc.Number
+			bodyText = strings.TrimSpace(seller.InvoiceIntroEN)
+			if bodyText == "" {
+				bodyText = "please find below our invoice for the services provided:"
+			}
 		}
 		if eventTitle != "" {
 			if isEN {
@@ -265,6 +291,10 @@ func Generate(doc domain.Document, seller Seller) ([]byte, error) {
 		pdf.SetFont("Arial", "B", 10)
 		pdf.SetTextColor(29, 43, 62)
 		pdf.CellFormat(180, 6, text(subject), "", 1, "L", false, 0, "")
+		pdf.Ln(1)
+		pdf.SetFont("Arial", "", 9.5)
+		pdf.SetTextColor(62, 74, 91)
+		pdf.MultiCell(180, 5, text(salutation+"\n"+bodyText), "", "L", false)
 		pdf.Ln(3)
 	}
 	w := computeColumnWidths(pdf, l, doc, text)
@@ -357,12 +387,28 @@ func Generate(doc domain.Document, seller Seller) ([]byte, error) {
 	}
 
 	if doc.Kind == "quote" {
+		outro := strings.TrimSpace(seller.QuoteOutroDE)
+		if outro == "" {
+			outro = "Wir freuen uns auf Ihren Auftrag und sichern Ihnen eine motivierte, pünktliche und sorgfältige Durchführung zu. Sollte dieses Angebot Ihren Vorstellungen entsprechen, senden Sie uns als Auftrag bitte dieses Angebot unterschrieben per Post oder E-Mail zurück."
+		}
+		if isEN {
+			outro = strings.TrimSpace(seller.QuoteOutroEN)
+			if outro == "" {
+				outro = "We look forward to your reply. Please do not hesitate to contact us if you have any questions."
+			}
+		}
+		if outro != "" {
+			pdf.Ln(6)
+			pdf.SetFont("Arial", "", 9.5)
+			pdf.SetTextColor(62, 74, 91)
+			pdf.MultiCell(180, 5, text(outro), "", "L", false)
+		}
 		pdf.Ln(10)
 		pdf.SetFont("Arial", "B", 9)
 		pdf.SetTextColor(75, 88, 106)
 		acceptTitle := "Annahme des Angebots"
 		sigLine := "Datum: ______________________      Unterschrift Kunde: __________________________________"
-		if strings.EqualFold(strings.TrimSpace(seller.Language), "en") {
+		if isEN {
 			acceptTitle = "Acceptance of quote"
 			sigLine = "Date: ______________________      Customer signature: __________________________________"
 		}
@@ -371,22 +417,34 @@ func Generate(doc domain.Document, seller Seller) ([]byte, error) {
 		pdf.SetFont("Arial", "", 9)
 		pdf.SetTextColor(62, 74, 91)
 		pdf.CellFormat(180, 8, text(sigLine), "", 1, "L", false, 0, "")
-	} else if doc.Kind == "invoice" && strings.TrimSpace(seller.IBAN) != "" {
-		pdf.Ln(6)
-		pdf.SetFont("Arial", "B", 9)
-		pdf.SetTextColor(75, 88, 106)
-		pdf.CellFormat(180, 6, text(l.paymentTitle), "", 1, "L", false, 0, "")
-		pdf.SetFont("Arial", "", 9)
-		pdf.SetTextColor(100, 112, 127)
-		var payLines []string
-		if seller.Name != "" {
-			payLines = append(payLines, l.accountHolder+seller.Name)
+	} else if doc.Kind == "invoice" {
+		outro := strings.TrimSpace(seller.InvoiceOutroDE)
+		if isEN {
+			outro = strings.TrimSpace(seller.InvoiceOutroEN)
 		}
-		payLines = append(payLines, "IBAN: "+strings.TrimSpace(seller.IBAN))
-		if strings.TrimSpace(seller.BIC) != "" {
-			payLines = append(payLines, "BIC: "+strings.TrimSpace(seller.BIC))
+		if outro != "" {
+			pdf.Ln(6)
+			pdf.SetFont("Arial", "", 9.5)
+			pdf.SetTextColor(62, 74, 91)
+			pdf.MultiCell(180, 5, text(outro), "", "L", false)
 		}
-		pdf.MultiCell(180, 5, text(strings.Join(payLines, "\n")), "", "L", false)
+		if strings.TrimSpace(seller.IBAN) != "" {
+			pdf.Ln(6)
+			pdf.SetFont("Arial", "B", 9)
+			pdf.SetTextColor(75, 88, 106)
+			pdf.CellFormat(180, 6, text(l.paymentTitle), "", 1, "L", false, 0, "")
+			pdf.SetFont("Arial", "", 9)
+			pdf.SetTextColor(100, 112, 127)
+			var payLines []string
+			if seller.Name != "" {
+				payLines = append(payLines, l.accountHolder+seller.Name)
+			}
+			payLines = append(payLines, "IBAN: "+strings.TrimSpace(seller.IBAN))
+			if strings.TrimSpace(seller.BIC) != "" {
+				payLines = append(payLines, "BIC: "+strings.TrimSpace(seller.BIC))
+			}
+			pdf.MultiCell(180, 5, text(strings.Join(payLines, "\n")), "", "L", false)
+		}
 	}
 
 	var output bytes.Buffer

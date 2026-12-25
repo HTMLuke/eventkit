@@ -30,6 +30,14 @@ type SellerConfig struct {
 	ZeroTaxCategory    string
 	TaxExemptionReason string
 	Language           string
+	QuoteIntroDE       string
+	QuoteOutroDE       string
+	QuoteIntroEN       string
+	QuoteOutroEN       string
+	InvoiceIntroDE     string
+	InvoiceOutroDE     string
+	InvoiceIntroEN     string
+	InvoiceOutroEN     string
 }
 
 type DocumentController struct {
@@ -81,6 +89,14 @@ func (c *DocumentController) resolveSeller(ctx context.Context) SellerConfig {
 		ZeroTaxCategory:    ws.Billing.ZeroTaxCategory,
 		TaxExemptionReason: ws.Billing.TaxExemptionReason,
 		Language:           ws.Billing.Language,
+		QuoteIntroDE:       ws.Billing.QuoteIntroDE,
+		QuoteOutroDE:       ws.Billing.QuoteOutroDE,
+		QuoteIntroEN:       ws.Billing.QuoteIntroEN,
+		QuoteOutroEN:       ws.Billing.QuoteOutroEN,
+		InvoiceIntroDE:     ws.Billing.InvoiceIntroDE,
+		InvoiceOutroDE:     ws.Billing.InvoiceOutroDE,
+		InvoiceIntroEN:     ws.Billing.InvoiceIntroEN,
+		InvoiceOutroEN:     ws.Billing.InvoiceOutroEN,
 	}
 }
 
@@ -197,6 +213,14 @@ func (c *DocumentController) exportPDF(w http.ResponseWriter, r *http.Request) {
 		TaxExemptionReason: seller.TaxExemptionReason,
 		Language:           seller.Language,
 		EventName:          eventName,
+		QuoteIntroDE:       seller.QuoteIntroDE,
+		QuoteOutroDE:       seller.QuoteOutroDE,
+		QuoteIntroEN:       seller.QuoteIntroEN,
+		QuoteOutroEN:       seller.QuoteOutroEN,
+		InvoiceIntroDE:     seller.InvoiceIntroDE,
+		InvoiceOutroDE:     seller.InvoiceOutroDE,
+		InvoiceIntroEN:     seller.InvoiceIntroEN,
+		InvoiceOutroEN:     seller.InvoiceOutroEN,
 	})
 	if err != nil {
 		c.logger.Error("generate document PDF", "error", err, "document_id", doc.ID)

@@ -119,7 +119,15 @@ function openSettingsModal() {
         endpoint_id: (data.billing_endpoint_id || "").trim(),
         endpoint_scheme: (data.billing_endpoint_scheme || "EM").trim().toUpperCase(),
         zero_tax_category: (data.billing_zero_tax_category || "Z").trim().toUpperCase(),
-        tax_exemption_reason: (data.billing_tax_exemption_reason || "").trim()
+        tax_exemption_reason: (data.billing_tax_exemption_reason || "").trim(),
+        quote_intro_de: billing.quote_intro_de || "",
+        quote_outro_de: billing.quote_outro_de || "",
+        quote_intro_en: billing.quote_intro_en || "",
+        quote_outro_en: billing.quote_outro_en || "",
+        invoice_intro_de: billing.invoice_intro_de || "",
+        invoice_outro_de: billing.invoice_outro_de || "",
+        invoice_intro_en: billing.invoice_intro_en || "",
+        invoice_outro_en: billing.invoice_outro_en || ""
       }
     };
     try {

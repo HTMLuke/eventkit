@@ -56,6 +56,14 @@ func (s *settingsService) Save(ctx context.Context, input domain.WorkspaceSettin
 		EndpointScheme:     strings.ToUpper(strings.TrimSpace(input.Billing.EndpointScheme)),
 		ZeroTaxCategory:    strings.ToUpper(strings.TrimSpace(input.Billing.ZeroTaxCategory)),
 		TaxExemptionReason: strings.TrimSpace(input.Billing.TaxExemptionReason),
+		QuoteIntroDE:       strings.TrimSpace(input.Billing.QuoteIntroDE),
+		QuoteOutroDE:       strings.TrimSpace(input.Billing.QuoteOutroDE),
+		QuoteIntroEN:       strings.TrimSpace(input.Billing.QuoteIntroEN),
+		QuoteOutroEN:       strings.TrimSpace(input.Billing.QuoteOutroEN),
+		InvoiceIntroDE:     strings.TrimSpace(input.Billing.InvoiceIntroDE),
+		InvoiceOutroDE:     strings.TrimSpace(input.Billing.InvoiceOutroDE),
+		InvoiceIntroEN:     strings.TrimSpace(input.Billing.InvoiceIntroEN),
+		InvoiceOutroEN:     strings.TrimSpace(input.Billing.InvoiceOutroEN),
 	}
 	if billing.Profile == "" {
 		billing.Profile = "en16931-ubl"

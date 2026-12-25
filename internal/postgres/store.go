@@ -2495,7 +2495,9 @@ func (s *Store) GetWorkspaceSettings(ctx context.Context) (domain.WorkspaceSetti
 		SELECT
 			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
 			billing_profile, billing_default_currency, billing_language, billing_iban, billing_bic,
-			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason
+			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason,
+			quote_intro_de, quote_outro_de, quote_intro_en, quote_outro_en,
+			invoice_intro_de, invoice_outro_de, invoice_intro_en, invoice_outro_en
 		FROM workspace_settings
 		WHERE id = 1
 	`).Scan(
@@ -2516,6 +2518,14 @@ func (s *Store) GetWorkspaceSettings(ctx context.Context) (domain.WorkspaceSetti
 		&out.Billing.EndpointScheme,
 		&out.Billing.ZeroTaxCategory,
 		&out.Billing.TaxExemptionReason,
+		&out.Billing.QuoteIntroDE,
+		&out.Billing.QuoteOutroDE,
+		&out.Billing.QuoteIntroEN,
+		&out.Billing.QuoteOutroEN,
+		&out.Billing.InvoiceIntroDE,
+		&out.Billing.InvoiceOutroDE,
+		&out.Billing.InvoiceIntroEN,
+		&out.Billing.InvoiceOutroEN,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.WorkspaceSettings{}, domain.ErrNotFound
@@ -2534,12 +2544,16 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
 			billing_profile, billing_default_currency, billing_language, billing_iban, billing_bic,
 			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason,
+			quote_intro_de, quote_outro_de, quote_intro_en, quote_outro_en,
+			invoice_intro_de, invoice_outro_de, invoice_intro_en, invoice_outro_en,
 			updated_at
 		) VALUES (
 			1,
 			$1, $2, $3, $4, $5, $6, $7, $8,
 			$9, $10, $11, $12, $13,
 			$14, $15, $16, $17,
+			$18, $19, $20, $21,
+			$22, $23, $24, $25,
 			now()
 		)
 		ON CONFLICT (id) DO UPDATE SET
@@ -2560,11 +2574,21 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 			billing_endpoint_scheme = EXCLUDED.billing_endpoint_scheme,
 			billing_zero_tax_category = EXCLUDED.billing_zero_tax_category,
 			billing_tax_exemption_reason = EXCLUDED.billing_tax_exemption_reason,
+			quote_intro_de = EXCLUDED.quote_intro_de,
+			quote_outro_de = EXCLUDED.quote_outro_de,
+			quote_intro_en = EXCLUDED.quote_intro_en,
+			quote_outro_en = EXCLUDED.quote_outro_en,
+			invoice_intro_de = EXCLUDED.invoice_intro_de,
+			invoice_outro_de = EXCLUDED.invoice_outro_de,
+			invoice_intro_en = EXCLUDED.invoice_intro_en,
+			invoice_outro_en = EXCLUDED.invoice_outro_en,
 			updated_at = now()
 		RETURNING
 			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
 			billing_profile, billing_default_currency, billing_language, billing_iban, billing_bic,
-			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason
+			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason,
+			quote_intro_de, quote_outro_de, quote_intro_en, quote_outro_en,
+			invoice_intro_de, invoice_outro_de, invoice_intro_en, invoice_outro_en
 	`,
 		settings.Organization.Name,
 		settings.Organization.Street,
@@ -2583,6 +2607,14 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		settings.Billing.EndpointScheme,
 		settings.Billing.ZeroTaxCategory,
 		settings.Billing.TaxExemptionReason,
+		settings.Billing.QuoteIntroDE,
+		settings.Billing.QuoteOutroDE,
+		settings.Billing.QuoteIntroEN,
+		settings.Billing.QuoteOutroEN,
+		settings.Billing.InvoiceIntroDE,
+		settings.Billing.InvoiceOutroDE,
+		settings.Billing.InvoiceIntroEN,
+		settings.Billing.InvoiceOutroEN,
 	).Scan(
 		&out.Organization.Name,
 		&out.Organization.Street,
@@ -2601,6 +2633,14 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		&out.Billing.EndpointScheme,
 		&out.Billing.ZeroTaxCategory,
 		&out.Billing.TaxExemptionReason,
+		&out.Billing.QuoteIntroDE,
+		&out.Billing.QuoteOutroDE,
+		&out.Billing.QuoteIntroEN,
+		&out.Billing.QuoteOutroEN,
+		&out.Billing.InvoiceIntroDE,
+		&out.Billing.InvoiceOutroDE,
+		&out.Billing.InvoiceIntroEN,
+		&out.Billing.InvoiceOutroEN,
 	)
 	if err != nil {
 		return domain.WorkspaceSettings{}, err

@@ -268,6 +268,14 @@ type BillingSettings struct {
 	EndpointScheme     string `json:"endpoint_scheme"`
 	ZeroTaxCategory    string `json:"zero_tax_category"`
 	TaxExemptionReason string `json:"tax_exemption_reason"`
+	QuoteIntroDE       string `json:"quote_intro_de"`
+	QuoteOutroDE       string `json:"quote_outro_de"`
+	QuoteIntroEN       string `json:"quote_intro_en"`
+	QuoteOutroEN       string `json:"quote_outro_en"`
+	InvoiceIntroDE     string `json:"invoice_intro_de"`
+	InvoiceOutroDE     string `json:"invoice_outro_de"`
+	InvoiceIntroEN     string `json:"invoice_intro_en"`
+	InvoiceOutroEN     string `json:"invoice_outro_en"`
 }
 
 type WorkspaceSettings struct {
