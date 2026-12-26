@@ -27,6 +27,8 @@ type Store struct {
 
 var _ repository.Store = (*Store)(nil)
 
+const adminRoleLockKey int64 = 2026121301
+
 const eventMaterialRequirementsCTE = `
 WITH raw_event_material_requirements AS (
 	SELECT pl.event_id, pl.material_id, pl.quantity::bigint AS quantity
@@ -1488,7 +1490,7 @@ func (s *Store) CreateInitialAdmin(ctx context.Context, username, passwordHash s
 		return err
 	}
 	defer tx.Rollback(ctx)
-	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock(2026121301)`); err != nil {
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, adminRoleLockKey); err != nil {
 		return err
 	}
 	var exists bool
@@ -1549,43 +1551,74 @@ func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 	return users, rows.Err()
 }
 
-func (s *Store) CreateUser(ctx context.Context, username, passwordHash string) (domain.User, error) {
-	var user domain.User
-	err := s.db.QueryRow(ctx, `
-		INSERT INTO users (username, password_hash, role)
-		VALUES ($1, $2, 'user')
-		RETURNING id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
-		username, passwordHash,
-	).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
-	if err != nil {
-		return domain.User{}, mapUserWriteError(err)
-	}
-	return user, nil
-}
-
-func (s *Store) UpdateUser(ctx context.Context, id, username, passwordHash string) (domain.User, error) {
+func (s *Store) CreateUser(ctx context.Context, username, passwordHash, role string) (domain.User, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return domain.User{}, err
 	}
 	defer tx.Rollback(ctx)
+	if role == domain.RoleAdmin {
+		if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, adminRoleLockKey); err != nil {
+			return domain.User{}, err
+		}
+	}
+	var user domain.User
+	err = tx.QueryRow(ctx, `
+		INSERT INTO users (username, password_hash, role)
+		VALUES ($1, $2, $3)
+		RETURNING id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
+		username, passwordHash, role,
+	).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
+	if err != nil {
+		return domain.User{}, mapUserWriteError(err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.User{}, err
+	}
+	return user, nil
+}
+
+func (s *Store) UpdateUser(ctx context.Context, id, username, passwordHash, role string) (domain.User, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.User{}, err
+	}
+	defer tx.Rollback(ctx)
+	if _, err := tx.Exec(ctx, `SELECT pg_advisory_xact_lock($1)`, adminRoleLockKey); err != nil {
+		return domain.User{}, err
+	}
 
 	var user domain.User
+	var previousRole string
+	if err := tx.QueryRow(ctx, `SELECT role FROM users WHERE id = $1 FOR UPDATE`, id).Scan(&previousRole); errors.Is(err, pgx.ErrNoRows) {
+		return domain.User{}, domain.ErrNotFound
+	} else if err != nil {
+		return domain.User{}, err
+	}
+	if previousRole == domain.RoleAdmin && role != domain.RoleAdmin {
+		var adminCount int
+		if err := tx.QueryRow(ctx, `SELECT count(*) FROM users WHERE role = 'admin'`).Scan(&adminCount); err != nil {
+			return domain.User{}, err
+		}
+		if adminCount <= 1 {
+			return domain.User{}, domain.ErrLastAdmin
+		}
+	}
 	if passwordHash == "" {
 		err = tx.QueryRow(ctx, `
-			UPDATE users SET username = $2, updated_at = now()
-			WHERE id = $1 AND role = 'user'
+			UPDATE users SET username = $2, role = $3, updated_at = now()
+			WHERE id = $1
 			RETURNING id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
-			id, username,
+			id, username, role,
 		).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
 	} else {
 		err = tx.QueryRow(ctx, `
-			UPDATE users SET username = $2, password_hash = $3, password_change_required = true,
+			UPDATE users SET username = $2, password_hash = $3, role = $4, password_change_required = true,
 			                 totp_secret_encrypted = NULL, totp_enabled = false, totp_last_step = 0,
 			                 passkey_enabled = false, updated_at = now()
-			WHERE id = $1 AND role = 'user'
+			WHERE id = $1
 			RETURNING id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
-			id, username, passwordHash,
+			id, username, passwordHash, role,
 		).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -1598,6 +1631,8 @@ func (s *Store) UpdateUser(ctx context.Context, id, username, passwordHash strin
 		if _, err := tx.Exec(ctx, `DELETE FROM webauthn_credentials WHERE user_id = $1`, id); err != nil {
 			return domain.User{}, err
 		}
+	}
+	if passwordHash != "" || role != previousRole {
 		if _, err := tx.Exec(ctx, `DELETE FROM auth_sessions WHERE user_id = $1`, id); err != nil {
 			return domain.User{}, err
 		}

@@ -11,12 +11,18 @@ var (
 	ErrInvalidInput                = errors.New("invalid input")
 	ErrAlreadyExists               = errors.New("record already exists")
 	ErrInUse                       = errors.New("record is in use")
+	ErrLastAdmin                   = errors.New("cannot demote the last administrator")
 	ErrUnauthorized                = errors.New("invalid credentials")
 	ErrInvalidTOTP                 = errors.New("invalid or expired authenticator code")
 	ErrInvalidPasskey              = errors.New("invalid or expired passkey challenge")
 	ErrInvalidCurrentPassword      = errors.New("current password is incorrect")
 	ErrMFAFactorRequired           = errors.New("at least one second factor must remain enabled")
 	ErrMFAReauthenticationRequired = errors.New("verify your second factor again before viewing or changing security settings")
+)
+
+const (
+	RoleAdmin = "admin"
+	RoleUser  = "user"
 )
 
 const MFAReauthenticationWindow = 5 * time.Minute

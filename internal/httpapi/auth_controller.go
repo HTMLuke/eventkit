@@ -361,11 +361,12 @@ func (c *AuthController) createUser(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		Role     string `json:"role"`
 	}
 	if !decodeBody(w, r, &input) {
 		return
 	}
-	user, err := c.service.CreateUser(r.Context(), input.Username, input.Password)
+	user, err := c.service.CreateUser(r.Context(), input.Username, input.Password, input.Role)
 	respond(c.logger, w, user, err, http.StatusCreated)
 }
 
@@ -376,11 +377,12 @@ func (c *AuthController) updateUser(w http.ResponseWriter, r *http.Request) {
 	var input struct {
 		Username string `json:"username"`
 		Password string `json:"password"`
+		Role     string `json:"role"`
 	}
 	if !decodeBody(w, r, &input) {
 		return
 	}
-	user, err := c.service.UpdateUser(r.Context(), r.PathValue("id"), input.Username, input.Password)
+	user, err := c.service.UpdateUser(r.Context(), r.PathValue("id"), input.Username, input.Password, input.Role)
 	respond(c.logger, w, user, err, http.StatusOK)
 }
 

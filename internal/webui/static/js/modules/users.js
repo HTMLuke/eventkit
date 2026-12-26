@@ -1,9 +1,15 @@
 function renderUsersPage() {
+  const securityStatus = (user) => {
+    if (user.must_change_password) return "Password change required";
+    if (!user.totp_enabled && !user.passkey_enabled) return "MFA setup required";
+    if (user.totp_enabled && user.passkey_enabled) return "TOTP and passkey";
+    return user.totp_enabled ? "TOTP enabled" : "Passkey enabled";
+  };
   $("#content").innerHTML = `<section class="panel">
-    <div class="panel-header"><div><div class="panel-title">Normal users</div><div class="panel-subtitle">User accounts can use all event and inventory features.</div></div></div>
-    ${state.users.filter((user) => user.role === "user").length
-      ? `<div class="table-wrap"><table><thead><tr><th>Username</th><th>Role</th><th>Created</th><th></th></tr></thead><tbody>${state.users.filter((user) => user.role === "user").map((user) => `<tr><td>${escapeHTML(user.username)}</td><td>Normal user</td><td>${new Date(user.created_at).toLocaleDateString()}</td><td><div class="table-actions"><button class="text-button" data-action="edit-user" data-id="${escapeHTML(user.id)}">Edit</button></div></td></tr>`).join("")}</tbody></table></div>`
-      : `<div class="empty-state"><strong>No normal users yet</strong>Add a user to give them access to the workspace.</div>`}
+    <div class="panel-header"><div><div class="panel-title">Users and access</div><div class="panel-subtitle">Administrators manage accounts and workspace settings. Both roles can use event and inventory features.</div></div></div>
+    ${state.users.length
+      ? `<div class="table-wrap"><table><thead><tr><th>Username</th><th>Role</th><th>Security setup</th><th>Created</th><th></th></tr></thead><tbody>${state.users.map((user) => `<tr><td>${escapeHTML(user.username)}</td><td>${user.role === "admin" ? "Administrator" : "Normal user"}</td><td>${escapeHTML(securityStatus(user))}</td><td>${new Date(user.created_at).toLocaleDateString()}</td><td><div class="table-actions"><button class="text-button" data-action="edit-user" data-id="${escapeHTML(user.id)}">Edit</button></div></td></tr>`).join("")}</tbody></table></div>`
+      : `<div class="empty-state"><strong>No users yet</strong>Add a user to give them access to the workspace.</div>`}
   </section>`;
 }
 
@@ -13,20 +19,26 @@ function openUserModal(userID = "") {
   const body = `<div class="form-grid">
     ${field("Username", "username", "text", true, "3–64 letters, digits, dot, dash or underscore", true, existing?.username || "")}
     ${field(isEditing ? "New password (optional)" : "Password", "password", "password", !isEditing, isEditing ? "Leave blank to keep current password" : "At least 10 characters", true, "", 10, 128)}
+    <div class="field"><label for="user-role">Workspace role</label><select id="user-role" name="role" class="form-control">
+      <option value="user"${(existing?.role || "user") === "user" ? " selected" : ""}>Normal user</option>
+      <option value="admin"${existing?.role === "admin" ? " selected" : ""}>Administrator</option>
+    </select></div>
   </div>`;
-  openModal(isEditing ? "Edit normal user" : "Add normal user", "Passwords are stored as Argon2id hashes.", body, isEditing ? "Save changes" : "Create user", async (event) => {
-    event.preventDefault();
-    const data = Object.fromEntries(new FormData(event.currentTarget));
-    try {
-      await api(isEditing ? `/api/users/${userID}` : "/api/users", {
-        method: isEditing ? "PUT" : "POST",
-        body: JSON.stringify({ username: data.username, password: data.password })
-      });
-      closeModal();
-      toast(isEditing ? "User updated" : "User created");
-      await renderPage();
-    } catch (error) {
-      toast(error.message, true);
-    }
-  });
+  openModal(isEditing ? "Edit user" : "Add user", isEditing
+    ? "Role changes revoke sessions. At least one administrator must remain. Password resets require the user to set up their password and MFA again."
+    : "New accounts must change their password and set up MFA at first sign-in.", body, isEditing ? "Save changes" : "Create user", async (event) => {
+      event.preventDefault();
+      const data = Object.fromEntries(new FormData(event.currentTarget));
+      try {
+        await api(isEditing ? `/api/users/${userID}` : "/api/users", {
+          method: isEditing ? "PUT" : "POST",
+          body: JSON.stringify({ username: data.username, password: data.password, role: data.role })
+        });
+        closeModal();
+        toast(isEditing ? "User updated" : "User created");
+        await renderPage();
+      } catch (error) {
+        toast(error.message, true);
+      }
+    });
 }

@@ -60,8 +60,8 @@ type AuthService interface {
 	Logout(context.Context, string) error
 	ChangeOwnPassword(context.Context, string, string, string, string) error
 	Users(context.Context) ([]domain.User, error)
-	CreateUser(context.Context, string, string) (domain.User, error)
-	UpdateUser(context.Context, string, string, string) (domain.User, error)
+	CreateUser(context.Context, string, string, string) (domain.User, error)
+	UpdateUser(context.Context, string, string, string, string) (domain.User, error)
 	BeginTOTPEnrollment(context.Context, string, string) (TOTPEnrollment, error)
 	VerifyTOTP(context.Context, string, string, string) error
 	BeginPasskeyRegistration(context.Context, string, string) (*protocol.CredentialCreation, error)
@@ -258,7 +258,10 @@ func (s *authService) Users(ctx context.Context) ([]domain.User, error) {
 	return s.repository.ListUsers(ctx)
 }
 
-func (s *authService) CreateUser(ctx context.Context, username, password string) (domain.User, error) {
+func (s *authService) CreateUser(ctx context.Context, username, password, role string) (domain.User, error) {
+	if !validUserRole(role) {
+		return domain.User{}, domain.ErrInvalidInput
+	}
 	username, err := normalizeUsername(username)
 	if err != nil {
 		return domain.User{}, err
@@ -270,11 +273,14 @@ func (s *authService) CreateUser(ctx context.Context, username, password string)
 	if err != nil {
 		return domain.User{}, err
 	}
-	return s.repository.CreateUser(ctx, username, passwordHash)
+	return s.repository.CreateUser(ctx, username, passwordHash, role)
 }
 
-func (s *authService) UpdateUser(ctx context.Context, id, username, password string) (domain.User, error) {
+func (s *authService) UpdateUser(ctx context.Context, id, username, password, role string) (domain.User, error) {
 	if !userIDPattern.MatchString(id) {
+		return domain.User{}, domain.ErrInvalidInput
+	}
+	if !validUserRole(role) {
 		return domain.User{}, domain.ErrInvalidInput
 	}
 	username, err := normalizeUsername(username)
@@ -291,7 +297,11 @@ func (s *authService) UpdateUser(ctx context.Context, id, username, password str
 			return domain.User{}, err
 		}
 	}
-	return s.repository.UpdateUser(ctx, id, username, passwordHash)
+	return s.repository.UpdateUser(ctx, id, username, passwordHash, role)
+}
+
+func validUserRole(role string) bool {
+	return role == domain.RoleAdmin || role == domain.RoleUser
 }
 
 func (s *authService) BeginTOTPEnrollment(ctx context.Context, userID, sessionToken string) (TOTPEnrollment, error) {

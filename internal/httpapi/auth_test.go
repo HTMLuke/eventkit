@@ -52,11 +52,11 @@ func (authTestService) ChangeOwnPassword(context.Context, string, string, string
 func (authTestService) Users(context.Context) ([]domain.User, error) {
 	return []domain.User{}, nil
 }
-func (authTestService) CreateUser(_ context.Context, username, _ string) (domain.User, error) {
-	return domain.User{ID: "new-id", Username: username, Role: "user"}, nil
+func (authTestService) CreateUser(_ context.Context, username, _, role string) (domain.User, error) {
+	return domain.User{ID: "new-id", Username: username, Role: role}, nil
 }
-func (authTestService) UpdateUser(_ context.Context, id, username, _ string) (domain.User, error) {
-	return domain.User{ID: id, Username: username, Role: "user"}, nil
+func (authTestService) UpdateUser(_ context.Context, id, username, _, role string) (domain.User, error) {
+	return domain.User{ID: id, Username: username, Role: role}, nil
 }
 func (authTestService) BeginTOTPEnrollment(context.Context, string, string) (service.TOTPEnrollment, error) {
 	return service.TOTPEnrollment{}, nil
@@ -280,6 +280,16 @@ func TestUserManagementRequiresAdminRole(t *testing.T) {
 	if response.Code != http.StatusForbidden {
 		t.Fatalf("normal-user create status = %d, want %d", response.Code, http.StatusForbidden)
 	}
+	request = httptest.NewRequest(http.MethodPut, "/api/users/test-id", strings.NewReader(`{"username":"other-user","password":"","role":"admin"}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "session-token"})
+	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "csrf-token"})
+	request.Header.Set(csrfHeaderName, "csrf-token")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusForbidden {
+		t.Fatalf("normal-user update status = %d, want %d", response.Code, http.StatusForbidden)
+	}
 
 	request = httptest.NewRequest(http.MethodGet, "/api/users", nil)
 	request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "admin-session"})
@@ -289,15 +299,26 @@ func TestUserManagementRequiresAdminRole(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatalf("admin user-list status = %d, want %d", response.Code, http.StatusOK)
 	}
-	request = httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"username":"new-user","password":"a-password-that-is-long-enough"}`))
+	request = httptest.NewRequest(http.MethodPost, "/api/users", strings.NewReader(`{"username":"new-admin","password":"a-password-that-is-long-enough","role":"admin"}`))
 	request.Header.Set("Content-Type", "application/json")
 	request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "admin-session"})
 	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "csrf-token"})
 	request.Header.Set(csrfHeaderName, "csrf-token")
 	response = httptest.NewRecorder()
 	handler.ServeHTTP(response, request)
-	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"role":"user"`) {
-		t.Fatalf("admin create status/body = %d %q, want 201 normal user", response.Code, response.Body.String())
+	if response.Code != http.StatusCreated || !strings.Contains(response.Body.String(), `"role":"admin"`) {
+		t.Fatalf("admin create status/body = %d %q, want 201 administrator", response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodPut, "/api/users/test-id", strings.NewReader(`{"username":"updated-user","password":"","role":"user"}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.AddCookie(&http.Cookie{Name: sessionCookieName, Value: "admin-session"})
+	request.AddCookie(&http.Cookie{Name: csrfCookieName, Value: "csrf-token"})
+	request.Header.Set(csrfHeaderName, "csrf-token")
+	response = httptest.NewRecorder()
+	handler.ServeHTTP(response, request)
+	if response.Code != http.StatusOK || !strings.Contains(response.Body.String(), `"role":"user"`) {
+		t.Fatalf("admin update status/body = %d %q, want 200 normal user", response.Code, response.Body.String())
 	}
 }
 

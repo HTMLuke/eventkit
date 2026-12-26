@@ -92,7 +92,12 @@ function openMaterialModal(material = null) {
     <div class="field field-full">
       <label for="picture">Picture (max 1, optional)</label>
       ${isEdit && material.has_picture ? `<div class="picture-preview-row"><button type="button" class="picture-preview-btn" data-action="preview-image" data-src="${pictureUrl}" data-alt="${safeName}" aria-label="Enlarge picture of ${safeName}"><img class="material-picture-preview" src="${pictureUrl}" alt="${safeName}"></button><label class="checkbox-inline"><input type="checkbox" name="remove_picture" value="1"> Remove current picture</label></div>` : ""}
-      <input id="picture" name="picture" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="form-control">
+      <label for="picture" class="file-dropzone" id="picture-dropzone">
+        <input id="picture" name="picture" type="file" accept="image/png,image/jpeg,image/webp,image/gif" class="file-dropzone-input">
+        <svg class="file-dropzone-icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        <span class="file-dropzone-title" id="picture-dropzone-label">Click to upload or drag &amp; drop</span>
+        <span class="file-dropzone-hint">PNG, JPG, WEBP or GIF</span>
+      </label>
     </div>
   </div>`,
     isEdit ? "Save changes" : "Add material",
@@ -132,6 +137,25 @@ function openMaterialModal(material = null) {
       }
     }
   );
+
+  const dropzone = $("#picture-dropzone");
+  const fileInput = $("#picture");
+  const fileLabel = $("#picture-dropzone-label");
+  if (dropzone && fileInput && fileLabel) {
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files?.[0];
+      fileLabel.textContent = file ? file.name : "Click to upload or drag & drop";
+    });
+    ["dragenter", "dragover"].forEach((evt) => {
+      dropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        dropzone.classList.add("is-dragover");
+      });
+    });
+    ["dragleave", "drop"].forEach((evt) => {
+      dropzone.addEventListener(evt, () => dropzone.classList.remove("is-dragover"));
+    });
+  }
 }
 
 function deleteMaterial(materialID) {
@@ -224,4 +248,23 @@ function confirmDeleteModal(title, message, endpoint, successMessage, note = "")
       }
     }
   );
+
+  const dropzone = $("#picture-dropzone");
+  const fileInput = $("#picture");
+  const fileLabel = $("#picture-dropzone-label");
+  if (dropzone && fileInput && fileLabel) {
+    fileInput.addEventListener("change", () => {
+      const file = fileInput.files?.[0];
+      fileLabel.textContent = file ? file.name : "Click to upload or drag & drop";
+    });
+    ["dragenter", "dragover"].forEach((evt) => {
+      dropzone.addEventListener(evt, (e) => {
+        e.preventDefault();
+        dropzone.classList.add("is-dragover");
+      });
+    });
+    ["dragleave", "drop"].forEach((evt) => {
+      dropzone.addEventListener(evt, () => dropzone.classList.remove("is-dragover"));
+    });
+  }
 }

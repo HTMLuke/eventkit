@@ -78,8 +78,8 @@ type UserRepository interface {
 	GetAuthUserByUsername(context.Context, string) (domain.User, string, error)
 	GetAuthUserByID(context.Context, string) (domain.User, string, error)
 	ListUsers(context.Context) ([]domain.User, error)
-	CreateUser(context.Context, string, string) (domain.User, error)
-	UpdateUser(context.Context, string, string, string) (domain.User, error)
+	CreateUser(context.Context, string, string, string) (domain.User, error)
+	UpdateUser(context.Context, string, string, string, string) (domain.User, error)
 	ChangePassword(context.Context, string, string, string) error
 	SetPendingTOTP(context.Context, string, []byte) error
 	GetTOTPSecret(context.Context, string) ([]byte, error)

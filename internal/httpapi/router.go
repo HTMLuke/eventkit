@@ -72,6 +72,10 @@ func respond(logger *slog.Logger, w http.ResponseWriter, result any, err error, 
 		writeJSON(w, http.StatusConflict, map[string]string{"error": "at least one second factor must remain enabled"})
 		return
 	}
+	if errors.Is(err, domain.ErrLastAdmin) {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return
+	}
 	if errors.Is(err, domain.ErrMFAReauthenticationRequired) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": err.Error()})
 		return
