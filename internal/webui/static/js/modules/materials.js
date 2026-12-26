@@ -90,7 +90,7 @@ function openMaterialModal(material = null) {
     <div class="field"><label for="tag_id">Tag</label><select id="tag_id" name="tag_id" class="form-control"><option value="">No tag</option>${state.tags.map((tag) => `<option value="${escapeHTML(tag.id)}"${isEdit && tag.id === material.tag_id ? " selected" : ""}>${escapeHTML(tag.name)}</option>`).join("")}</select></div>
     ${field("Total quantity", "total_quantity", "number", true, "", false, isEdit ? String(material.total_quantity) : "1")}
     ${field("Daily rate (€)", "daily_rate", "number", false, "", false, dailyRateValue)}
-    ${field("Weight (kg / unit)", "weight_kg", "number", false, "0", false, weightKgValue)}
+    <div class="field"><label for="weight_kg">Weight (kg / unit)</label><input id="weight_kg" name="weight_kg" type="text" inputmode="decimal" class="form-control" placeholder="e.g. 2,5 or 2.5" value="${escapeHTML(weightKgValue)}"></div>
     <div class="field field-full">
       <label for="picture">Picture (max 1, optional)</label>
       ${isEdit && material.has_picture ? `<div class="picture-preview-row"><button type="button" class="picture-preview-btn" data-action="preview-image" data-src="${pictureUrl}" data-alt="${safeName}" aria-label="Enlarge picture of ${safeName}"><img class="material-picture-preview" src="${pictureUrl}" alt="${safeName}"></button><label class="checkbox-inline"><input type="checkbox" name="remove_picture" value="1"> Remove current picture</label></div>` : ""}
@@ -119,7 +119,7 @@ function openMaterialModal(material = null) {
             tag_id: data.tag_id,
             total_quantity: Number(data.total_quantity),
             daily_rate_cents: Math.round(Number(data.daily_rate || 0) * 100),
-            weight_grams: Math.round(Number(data.weight_kg || 0) * 1000)
+            weight_grams: Math.round((Number(String(data.weight_kg || "0").trim().replace(",", ".")) || 0) * 1000)
           })
         });
         if (pictureFile && pictureFile.size > 0) {
