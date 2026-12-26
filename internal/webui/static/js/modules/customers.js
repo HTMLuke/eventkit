@@ -139,14 +139,33 @@ function openCustomerModal(existing = null) {
             body: JSON.stringify(payload),
           });
           toast("Customer updated");
+          closeModal();
+          await renderPage();
         } else {
-          await api("/api/customers", {
+          const created = await api("/api/customers", {
             method: "POST",
             body: JSON.stringify(payload),
           });
           toast("Customer created");
+          if (created && created.id && Array.isArray(state.customers)) {
+            state.customers.push(created);
+          }
+          closeModal();
+          await renderPage();
+          if (created && created.id && typeof openEventModal === "function") {
+            openModal(
+              "Create event for customer?",
+              "You can start planning right away or close this dialog.",
+              `<p style="margin:0">Do you want to create a new event for <strong>${escapeHTML(created.name || payload.name)}</strong>?</p>`,
+              "Create event",
+              (evt) => {
+                evt.preventDefault();
+                closeModal();
+                openEventModal(created.id);
+              }
+            );
+          }
         }
-        closeModal();
         if (typeof loadCommon === "function") await loadCommon();
         await renderPage();
       } catch (error) {

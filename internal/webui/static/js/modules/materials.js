@@ -77,6 +77,7 @@ function previewMaterialPicture(materialID) {
 function openMaterialModal(material = null) {
   const isEdit = Boolean(material);
   const dailyRateValue = isEdit ? String((material.daily_rate_cents || 0) / 100) : "0";
+  const weightKgValue = isEdit ? String((material.weight_grams || 0) / 1000) : "0";
   const pictureUrl = isEdit ? `/api/materials/${escapeHTML(material.id)}/picture` : "";
   const safeName = isEdit ? escapeHTML(material.name) : "";
 
@@ -89,6 +90,7 @@ function openMaterialModal(material = null) {
     <div class="field"><label for="tag_id">Tag</label><select id="tag_id" name="tag_id" class="form-control"><option value="">No tag</option>${state.tags.map((tag) => `<option value="${escapeHTML(tag.id)}"${isEdit && tag.id === material.tag_id ? " selected" : ""}>${escapeHTML(tag.name)}</option>`).join("")}</select></div>
     ${field("Total quantity", "total_quantity", "number", true, "", false, isEdit ? String(material.total_quantity) : "1")}
     ${field("Daily rate (€)", "daily_rate", "number", false, "", false, dailyRateValue)}
+    ${field("Weight (kg / unit)", "weight_kg", "number", false, "0", false, weightKgValue)}
     <div class="field field-full">
       <label for="picture">Picture (max 1, optional)</label>
       ${isEdit && material.has_picture ? `<div class="picture-preview-row"><button type="button" class="picture-preview-btn" data-action="preview-image" data-src="${pictureUrl}" data-alt="${safeName}" aria-label="Enlarge picture of ${safeName}"><img class="material-picture-preview" src="${pictureUrl}" alt="${safeName}"></button><label class="checkbox-inline"><input type="checkbox" name="remove_picture" value="1"> Remove current picture</label></div>` : ""}
@@ -116,7 +118,8 @@ function openMaterialModal(material = null) {
             sku: data.sku,
             tag_id: data.tag_id,
             total_quantity: Number(data.total_quantity),
-            daily_rate_cents: Math.round(Number(data.daily_rate || 0) * 100)
+            daily_rate_cents: Math.round(Number(data.daily_rate || 0) * 100),
+            weight_grams: Math.round(Number(data.weight_kg || 0) * 1000)
           })
         });
         if (pictureFile && pictureFile.size > 0) {

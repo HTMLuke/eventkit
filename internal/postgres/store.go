@@ -146,7 +146,7 @@ func (s *Store) ListMaterials(ctx context.Context) ([]domain.Material, error) {
 		           WHERE e.starts_on <= CURRENT_DATE AND e.ends_on >= CURRENT_DATE
 		             AND e.status = 'confirmed'
 		       ), 0))::int AS available_now,
-		       m.daily_rate_cents, (m.picture_data IS NOT NULL) AS has_picture, m.created_at
+		       m.daily_rate_cents, m.weight_grams, (m.picture_data IS NOT NULL) AS has_picture, m.created_at
 		FROM materials m
 		LEFT JOIN tags t ON t.id = m.tag_id
 		LEFT JOIN event_material_requirements req ON req.material_id = m.id
@@ -160,7 +160,7 @@ func (s *Store) ListMaterials(ctx context.Context) ([]domain.Material, error) {
 	materials := make([]domain.Material, 0)
 	for rows.Next() {
 		var item domain.Material
-		if err := rows.Scan(&item.ID, &item.SKU, &item.Name, &item.Category, &item.TagID, &item.Tag, &item.TotalQuantity, &item.AvailableNow, &item.DailyRateCents, &item.HasPicture, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.SKU, &item.Name, &item.Category, &item.TagID, &item.Tag, &item.TotalQuantity, &item.AvailableNow, &item.DailyRateCents, &item.WeightGrams, &item.HasPicture, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		materials = append(materials, item)
@@ -200,10 +200,10 @@ func (s *Store) ListMaterials(ctx context.Context) ([]domain.Material, error) {
 
 func (s *Store) CreateMaterial(ctx context.Context, item domain.Material) (domain.Material, error) {
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO materials (sku, name, category, tag_id, total_quantity, daily_rate_cents)
-		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6)
+		INSERT INTO materials (sku, name, category, tag_id, total_quantity, daily_rate_cents, weight_grams)
+		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7)
 		RETURNING id::text, created_at`,
-		item.SKU, item.Name, item.Category, item.TagID, item.TotalQuantity, item.DailyRateCents,
+		item.SKU, item.Name, item.Category, item.TagID, item.TotalQuantity, item.DailyRateCents, item.WeightGrams,
 	).Scan(&item.ID, &item.CreatedAt)
 	if err != nil {
 		return domain.Material{}, fmt.Errorf("create material: %w", err)
@@ -220,10 +220,10 @@ func (s *Store) CreateMaterial(ctx context.Context, item domain.Material) (domai
 func (s *Store) UpdateMaterial(ctx context.Context, id string, item domain.Material) (domain.Material, error) {
 	err := s.db.QueryRow(ctx, `
 		UPDATE materials
-		SET sku = $2, name = $3, category = $4, tag_id = NULLIF($5, '')::uuid, total_quantity = $6, daily_rate_cents = $7
+		SET sku = $2, name = $3, category = $4, tag_id = NULLIF($5, '')::uuid, total_quantity = $6, daily_rate_cents = $7, weight_grams = $8
 		WHERE id = $1
 		RETURNING id::text, created_at, (picture_data IS NOT NULL)`,
-		id, item.SKU, item.Name, item.Category, item.TagID, item.TotalQuantity, item.DailyRateCents,
+		id, item.SKU, item.Name, item.Category, item.TagID, item.TotalQuantity, item.DailyRateCents, item.WeightGrams,
 	).Scan(&item.ID, &item.CreatedAt, &item.HasPicture)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -632,7 +632,7 @@ func (s *Store) ListAvailability(ctx context.Context, eventID string) ([]domain.
 		SELECT m.id::text, m.sku, m.name, m.category, COALESCE(t.id::text, ''), COALESCE(t.name, ''),
 		       m.total_quantity,
 		       GREATEST(0, m.total_quantity - COALESCE(SUM(req.quantity) FILTER (WHERE reserved.id IS NOT NULL), 0))::int AS available,
-		       m.daily_rate_cents, (m.picture_data IS NOT NULL) AS has_picture, m.created_at
+		       m.daily_rate_cents, m.weight_grams, (m.picture_data IS NOT NULL) AS has_picture, m.created_at
 		FROM materials m
 		LEFT JOIN tags t ON t.id = m.tag_id
 		JOIN events target ON target.id = $1 AND target.status = 'confirmed'
@@ -651,7 +651,7 @@ func (s *Store) ListAvailability(ctx context.Context, eventID string) ([]domain.
 	materials := make([]domain.Material, 0)
 	for rows.Next() {
 		var item domain.Material
-		if err := rows.Scan(&item.ID, &item.SKU, &item.Name, &item.Category, &item.TagID, &item.Tag, &item.TotalQuantity, &item.AvailableNow, &item.DailyRateCents, &item.HasPicture, &item.CreatedAt); err != nil {
+		if err := rows.Scan(&item.ID, &item.SKU, &item.Name, &item.Category, &item.TagID, &item.Tag, &item.TotalQuantity, &item.AvailableNow, &item.DailyRateCents, &item.WeightGrams, &item.HasPicture, &item.CreatedAt); err != nil {
 			return nil, err
 		}
 		materials = append(materials, item)

@@ -16,13 +16,15 @@ function renderUsersPage() {
 function openUserModal(userID = "") {
   const existing = state.users.find((item) => item.id === userID);
   const isEditing = Boolean(existing);
+  const adminCount = state.users.filter((item) => item.role === "admin").length;
+  const isLastAdmin = isEditing && existing.role === "admin" && adminCount <= 1;
   const body = `<div class="form-grid">
     ${field("Username", "username", "text", true, "3–64 letters, digits, dot, dash or underscore", true, existing?.username || "")}
     ${field(isEditing ? "New password (optional)" : "Password", "password", "password", !isEditing, isEditing ? "Leave blank to keep current password" : "At least 10 characters", true, "", 10, 128)}
-    <div class="field"><label for="user-role">Workspace role</label><select id="user-role" name="role" class="form-control">
+    <div class="field"><label for="user-role">Workspace role</label><select id="user-role" name="role" class="form-control"${isLastAdmin ? " disabled" : ""}>
       <option value="user"${(existing?.role || "user") === "user" ? " selected" : ""}>Normal user</option>
       <option value="admin"${existing?.role === "admin" ? " selected" : ""}>Administrator</option>
-    </select></div>
+    </select>${isLastAdmin ? `<input type="hidden" name="role" value="admin"><span style="font-size:11px;color:var(--muted);margin-top:4px;display:block">At least one administrator must remain.</span>` : ""}</div>
   </div>`;
   openModal(isEditing ? "Edit user" : "Add user", isEditing
     ? "Role changes revoke sessions. At least one administrator must remain. Password resets require the user to set up their password and MFA again."

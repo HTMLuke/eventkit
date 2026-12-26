@@ -37,6 +37,7 @@ type Material struct {
 	TotalQuantity  int       `json:"total_quantity"`
 	AvailableNow   int       `json:"available_now"`
 	DailyRateCents int64     `json:"daily_rate_cents"`
+	WeightGrams    int       `json:"weight_grams"`
 	HasPicture     bool      `json:"has_picture"`
 	Cases          []Case    `json:"cases,omitempty"`
 	CreatedAt      time.Time `json:"created_at"`

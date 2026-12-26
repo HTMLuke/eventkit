@@ -55,7 +55,7 @@ func normalizeMaterial(material domain.Material) (domain.Material, error) {
 	material.Name = strings.TrimSpace(material.Name)
 	material.Category = strings.TrimSpace(material.Category)
 	material.TagID = strings.TrimSpace(material.TagID)
-	if material.SKU == "" || material.Name == "" || material.TotalQuantity < 0 || material.DailyRateCents < 0 {
+	if material.SKU == "" || material.Name == "" || material.TotalQuantity < 0 || material.DailyRateCents < 0 || material.WeightGrams < 0 {
 		return domain.Material{}, domain.ErrInvalidInput
 	}
 	return material, nil

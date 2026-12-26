@@ -14,14 +14,15 @@ function eventCard(event) {
   </article>`;
 }
 
-function openEventModal() {
+function openEventModal(preselectedCustomerID = "") {
   const today = new Date().toISOString().slice(0, 10);
   const customers = Array.isArray(state.customers) ? state.customers : [];
   const customerOptions = [
     `<option value="">Select a customer...</option>`,
     ...customers.map((c) => {
       const label = c.contact_name ? `${c.name} (${c.contact_name})` : c.name;
-      return `<option value="${escapeHTML(c.id)}" data-name="${escapeHTML(c.name || "")}">${escapeHTML(label)}</option>`;
+      const selected = preselectedCustomerID && String(c.id) === String(preselectedCustomerID) ? " selected" : "";
+      return `<option value="${escapeHTML(c.id)}" data-name="${escapeHTML(c.name || "")}"${selected}>${escapeHTML(label)}</option>`;
     }),
   ].join("");
 
