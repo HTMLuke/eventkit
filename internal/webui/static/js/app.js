@@ -46,7 +46,7 @@ function headingButtons() {
   if (state.page === "customers") return `<button class="button button-primary" data-action="add-customer">＋ New customer</button>`;
   if (state.page === "tags") return `<button class="button button-primary" data-action="add-tag">＋ Add tag</button>`;
   if (state.page === "settings") return `<button class="button button-primary" data-action="edit-settings">Edit settings</button>`;
-  return `<button class="button button-secondary" data-action="set-page" data-page="events">View calendar</button><button class="button button-primary" data-action="add-event">＋ New event</button>`;
+  return `<button class="button button-secondary" data-action="add-customer">＋ New customer</button><button class="button button-primary" data-action="add-event">＋ New event</button>`;
 }
 
 document.addEventListener("click", (event) => {
