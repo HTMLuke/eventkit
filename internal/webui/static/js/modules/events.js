@@ -129,16 +129,16 @@ async function openEventModal(preselectedCustomerID = "") {
       cursor.setDate(cursor.getDate() + 1);
     }
     if (applyAllBtn) applyAllBtn.hidden = days.length < 2;
-      rowsContainer.innerHTML = days.map(({ iso, label }) => {
+    rowsContainer.innerHTML = days.map(({ iso, label }) => {
       const prev = savedTimes.get(iso) || { start: "09:00", end: "17:00" };
-        return `<div class="event-schedule-row" data-date="${iso}" style="display:grid;grid-template-columns:1fr auto auto auto;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border,#e4e9ef);border-radius:8px;background:#f8fafc">
-          <span style="font-size:12px;font-weight:600;color:#1d2b3e">${escapeHTML(label)}</span>
-          <input type="time" class="form-control schedule-start" value="${prev.start}" required aria-label="Start time ${escapeHTML(label)}" style="width:auto;min-width:104px;padding:6px 8px">
-          <span style="font-size:12px;color:var(--muted,#64748b)">–</span>
-          <input type="time" class="form-control schedule-end" value="${prev.end}" required aria-label="End time ${escapeHTML(label)}" style="width:auto;min-width:104px;padding:6px 8px">
-        </div>`;
-      }).join("");
-    };
+      return `<div class="event-schedule-row" data-date="${iso}" style="display:grid;grid-template-columns:1fr auto auto auto;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border,#e4e9ef);border-radius:8px;background:#f8fafc">
+        <span style="font-size:12px;font-weight:600;color:#1d2b3e">${escapeHTML(label)}</span>
+        <input type="time" class="form-control schedule-start" value="${prev.start}" required aria-label="Start time ${escapeHTML(label)}" style="width:auto;min-width:104px;padding:6px 8px">
+        <span style="font-size:12px;color:var(--muted,#64748b)">–</span>
+        <input type="time" class="form-control schedule-end" value="${prev.end}" required aria-label="End time ${escapeHTML(label)}" style="width:auto;min-width:104px;padding:6px 8px">
+      </div>`;
+    }).join("");
+  };
 
   if (startInput && endInput) {
     startInput.addEventListener("change", () => {
@@ -183,11 +183,13 @@ async function openPackingList(eventID) {
 
 async function renderPackingList() {
   const event = state.selectedEvent;
-  const [lines, materials, eventSets, eventCases] = await Promise.all([
+  const [lines, materials, eventSets, eventCases, eventStaff, allStaff] = await Promise.all([
     api(`/api/events/${event.id}/packing-list`),
     api(`/api/events/${event.id}/availability`),
     api(`/api/events/${event.id}/sets`),
-    api(`/api/events/${event.id}/cases`)
+    api(`/api/events/${event.id}/cases`),
+    api(`/api/events/${event.id}/staff`).catch(() => []),
+    api(`/api/staff`).catch(() => [])
   ]);
 
   const setItemsList = (eventSets && eventSets.length)
@@ -304,43 +306,85 @@ async function renderPackingList() {
   const assignedCaseIDs = new Set(
     (eventCases || []).map((c) => String(c.case_id ?? c.id))
   );
+  const assignedStaffIDs = new Set(
+    (eventStaff || []).map((a) => String(a.staff_id))
+  );
+
+  const staffList = Array.isArray(eventStaff) ? eventStaff : [];
+  const totalInEvent = unifiedRows.length + staffList.length;
 
   $("#page-heading").textContent = "";
   $("#content").innerHTML = `
     <div class="packing-heading"><button class="back-button" data-action="back-to-events">←</button><div><h2>${escapeHTML(event.name)}</h2><p>${escapeHTML(event.customer_name)} · ${escapeHTML(event.location)} · ${shortDate(event.starts_on)} – ${shortDate(event.ends_on)}</p></div><div style="display:flex;gap:8px;flex:0 0 auto;justify-content:flex-end"><button class="button button-secondary" data-action="quote-from-event" data-event-id="${escapeHTML(event.id)}">Create quote</button><button class="button button-primary" data-action="invoice-from-event" data-event-id="${escapeHTML(event.id)}">Create invoice</button></div></div>
-    <section class="panel"><div class="panel-header"><div><div class="panel-title">Packing list</div><div class="panel-subtitle">Equipment reserved for this event</div></div><span class="badge">${(lines || []).reduce((sum, line) => sum + line.quantity, 0)} units</span></div>
+    <section class="panel"><div class="panel-header"><div><div class="panel-title">Packing list</div><div class="panel-subtitle">Equipment and crew reserved for this event</div></div><span class="badge">${(lines || []).reduce((sum, line) => sum + line.quantity, 0)} units · ${staffList.length} staff</span></div>
     <div class="case-detail-grid">
       <div class="case-panel-box">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;gap:8px">
-          <strong>Add sets, cases, or materials</strong>
+          <strong>Add sets, cases, materials, or staff</strong>
           <select id="event-filter-type" class="search-box" style="padding:4px 6px;font-size:12px">
             <option value="all"${!state.eventFilterType || state.eventFilterType === "all" ? " selected" : ""}>All</option>
             <option value="set"${state.eventFilterType === "set" ? " selected" : ""}>Sets only</option>
             <option value="case"${state.eventFilterType === "case" ? " selected" : ""}>Cases only</option>
             <option value="material"${state.eventFilterType === "material" ? " selected" : ""}>Materials only</option>
+            <option value="staff"${state.eventFilterType === "staff" ? " selected" : ""}>Staff only</option>
           </select>
         </div>
-        <input id="event-material-search" class="search-box" style="width:100%;margin-bottom:10px" aria-label="Search sets, cases, or materials" placeholder="⌕  Search sets, cases, or materials..." value="${escapeHTML(state.eventMaterialSearch || "")}">
+        <input id="event-material-search" class="search-box" style="width:100%;margin-bottom:10px" aria-label="Search sets, cases, materials, or staff" placeholder="⌕  Search sets, cases, materials, or staff..." value="${escapeHTML(state.eventMaterialSearch || "")}">
         <div id="event-material-picker" style="max-height:380px;overflow-y:auto;display:flex;flex-direction:column;gap:8px"></div>
       </div>
       <div class="case-panel-box">
-        <strong style="display:block;margin-bottom:10px">In this event (${unifiedRows.length})</strong>
-        ${unifiedRows.length ? `<div class="table-wrap"><table><thead><tr><th>Item</th><th>Type</th><th>Qty</th><th></th></tr></thead><tbody>${unifiedRows.map((row) => {
-          let rowAttrs = "";
-          if (row.type === "case" && row.caseId) {
-            rowAttrs = `style="cursor:pointer" data-action="goto-case" data-case-id="${escapeHTML(row.caseId)}" data-case-preview="${escapeHTML(row.caseId)}"`;
-          } else if (row.type === "set" && row.setId) {
-            rowAttrs = `style="cursor:pointer" data-action="open-set" data-id="${escapeHTML(row.setId)}" data-set-preview="${escapeHTML(row.setId)}"`;
-          }
-          return `<tr ${rowAttrs}>
-            <td><strong>${escapeHTML(row.title)}</strong>${row.sub ? `<div class="sku-label">${escapeHTML(row.sub)}</div>` : ""}${row.extra ? `<div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">${row.extra}</div>` : ""}</td>
-            <td><span class="badge">${row.badge}</span></td>
-            <td>${row.qty}</td>
-            <td>${row.action ? `<div class="table-actions"><button type="button" class="delete-button" data-action="${row.action}" data-event-id="${escapeHTML(event.id)}" data-line-id="${escapeHTML(row.lineId)}">Remove</button></div>` : `<span class="muted">From assignment</span>`}</td>
-          </tr>`;
-        }).join("")}</tbody></table></div>` : emptyState("Your packing list is empty", "Add sets, cases, or materials from the left to reserve equipment for this event.")}
+        <strong style="display:block;margin-bottom:10px">In this event (${totalInEvent})</strong>
+        ${totalInEvent ? `
+          ${unifiedRows.length ? `
+            <div class="table-wrap"><table><thead><tr><th>Item</th><th>Type</th><th>Qty</th><th></th></tr></thead><tbody>${unifiedRows.map((row) => {
+              let rowAttrs = "";
+              if (row.type === "case" && row.caseId) {
+                rowAttrs = `style="cursor:pointer" data-action="goto-case" data-case-id="${escapeHTML(row.caseId)}" data-case-preview="${escapeHTML(row.caseId)}"`;
+              } else if (row.type === "set" && row.setId) {
+                rowAttrs = `style="cursor:pointer" data-action="open-set" data-id="${escapeHTML(row.setId)}" data-set-preview="${escapeHTML(row.setId)}"`;
+              }
+              return `<tr ${rowAttrs}>
+                <td><strong>${escapeHTML(row.title)}</strong>${row.sub ? `<div class="sku-label">${escapeHTML(row.sub)}</div>` : ""}${row.extra ? `<div style="margin-top:4px;display:flex;gap:4px;flex-wrap:wrap">${row.extra}</div>` : ""}</td>
+                <td><span class="badge">${row.badge}</span></td>
+                <td>${row.qty}</td>
+                <td>${row.action ? `<div class="table-actions"><button type="button" class="delete-button" data-action="${row.action}" data-event-id="${escapeHTML(event.id)}" data-line-id="${escapeHTML(row.lineId)}">Remove</button></div>` : `<span class="muted">From assignment</span>`}</td>
+              </tr>`;
+            }).join("")}</tbody></table></div>
+          ` : `<div class="muted" style="font-size:12px">No equipment reserved yet.</div>`}
+
+          ${staffList.length ? `
+            <div style="margin-top:16px;padding-top:14px;border-top:1px solid var(--border,#e4e9ef)">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px">
+                <strong style="font-size:13px">Staff (${staffList.length})</strong>
+              </div>
+              <div class="table-wrap"><table><thead><tr><th>Name</th><th>Role</th><th>Rate</th><th></th></tr></thead><tbody>
+                ${staffList.map((a) => {
+                  const name = [a.first_name, a.last_name].filter(Boolean).join(" ").trim() || a.username || "Unnamed";
+                  return `<tr>
+                    <td><strong>${escapeHTML(name)}</strong></td>
+                    <td><span class="badge">${escapeHTML(a.role || "Staff")}</span></td>
+                    <td>${money(a.hourly_rate_cents || 0)}/h</td>
+                    <td><div class="table-actions"><button type="button" class="delete-button event-staff-remove-btn" data-staff-id="${escapeHTML(a.staff_id)}">Remove</button></div></td>
+                  </tr>`;
+                }).join("")}
+              </tbody></table></div>
+            </div>
+          ` : ""}
+        ` : emptyState("Your packing list is empty", "Add sets, cases, materials, or staff from the left to reserve them for this event.")}
       </div>
     </div></section>`;
+
+  document.querySelectorAll(".event-staff-remove-btn").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      try {
+        await api(`/api/events/${event.id}/staff/${encodeURIComponent(btn.dataset.staffId)}`, { method: "DELETE" });
+        toast("Staff removed from event");
+        await renderPackingList();
+      } catch (error) {
+        toast(error.message, true);
+      }
+    });
+  });
 
   const renderPicker = () => {
     const query = (state.eventMaterialSearch || "").trim().toLowerCase();
@@ -374,9 +418,18 @@ async function renderPackingList() {
         })
       : [];
 
+    const matchingStaff = (filter === "all" || filter === "staff")
+      ? (allStaff || []).filter((s) => {
+          const isAdded = assignedStaffIDs.has(String(s.id));
+          if (isAdded && !hasQuery) return false;
+          const name = [s.first_name, s.last_name].filter(Boolean).join(" ").trim() || s.username || "";
+          return !hasQuery || `${name} ${s.role || ""} ${s.username || ""}`.toLowerCase().includes(query);
+        })
+      : [];
+
     const picker = $("#event-material-picker");
-    if (!matchingSets.length && !matchingCases.length && !matchingMaterials.length) {
-      picker.innerHTML = `<div class="muted" style="padding:16px;text-align:center">No matching sets, cases, or materials.</div>`;
+    if (!matchingSets.length && !matchingCases.length && !matchingMaterials.length && !matchingStaff.length) {
+      picker.innerHTML = `<div class="muted" style="padding:16px;text-align:center">No matching sets, cases, materials, or staff.</div>`;
       return;
     }
 
@@ -432,13 +485,49 @@ async function renderPackingList() {
       </div>`;
     }).join("");
 
-    picker.innerHTML = setRows + caseRows + materialRows;
+    const staffRows = matchingStaff.map((s) => {
+      const isAdded = assignedStaffIDs.has(String(s.id));
+      const name = [s.first_name, s.last_name].filter(Boolean).join(" ").trim() || s.username || "Unnamed";
+      return `<div class="case-picker-row"${isAdded ? ` style="opacity:0.65"` : ""}>
+        <div style="min-width:0;flex:1">
+          <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(name)}</div>
+          <div style="font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
+            <span class="badge">Staff</span>
+            <span class="muted">${escapeHTML(s.role || "Crew")} · ${money(s.hourly_rate_cents || 0)}/h</span>
+            ${isAdded ? `<span class="badge">Added</span>` : ""}
+          </div>
+        </div>
+        <div class="case-picker-controls">
+          ${isAdded
+            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Added</button>`
+            : `<button type="button" class="button button-primary button-small event-staff-add-btn" data-staff-id="${escapeHTML(s.id)}">Add</button>`
+          }
+        </div>
+      </div>`;
+    }).join("");
+
+    picker.innerHTML = setRows + caseRows + materialRows + staffRows;
 
     picker.querySelectorAll("[data-event-qty-for]").forEach((input) => {
       input.addEventListener("input", () => {
         const max = Number(input.max || 0);
         if (Number(input.value) > max) input.value = max;
         if (Number(input.value) < 1 && max >= 1) input.value = 1;
+      });
+    });
+
+    picker.querySelectorAll(".event-staff-add-btn").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        try {
+          await api(`/api/events/${event.id}/staff`, {
+            method: "POST",
+            body: JSON.stringify({ staff_id: btn.dataset.staffId })
+          });
+          toast("Staff added to event");
+          await renderPackingList();
+        } catch (error) {
+          toast(error.message, true);
+        }
       });
     });
   };

@@ -13,6 +13,9 @@ type StaffService interface {
 	Create(context.Context, domain.StaffMember) (domain.StaffMember, error)
 	Update(context.Context, string, domain.StaffMember) (domain.StaffMember, error)
 	Delete(context.Context, string) error
+	ListEventStaff(context.Context, string) ([]domain.EventStaffAssignment, error)
+	AddEventStaff(context.Context, string, string) (domain.EventStaffAssignment, error)
+	RemoveEventStaff(context.Context, string, string) error
 }
 
 type staffService struct {
@@ -55,17 +58,47 @@ func (s *staffService) Delete(ctx context.Context, id string) error {
 	return s.repository.DeleteStaff(ctx, id)
 }
 
+func (s *staffService) ListEventStaff(ctx context.Context, eventID string) ([]domain.EventStaffAssignment, error) {
+	eventID = strings.TrimSpace(eventID)
+	if eventID == "" {
+		return nil, domain.ErrInvalidInput
+	}
+	return s.repository.ListEventStaff(ctx, eventID)
+}
+
+func (s *staffService) AddEventStaff(ctx context.Context, eventID, staffID string) (domain.EventStaffAssignment, error) {
+	eventID = strings.TrimSpace(eventID)
+	staffID = strings.TrimSpace(staffID)
+	if eventID == "" || staffID == "" {
+		return domain.EventStaffAssignment{}, domain.ErrInvalidInput
+	}
+	return s.repository.AddEventStaff(ctx, eventID, staffID)
+}
+
+func (s *staffService) RemoveEventStaff(ctx context.Context, eventID, staffID string) error {
+	eventID = strings.TrimSpace(eventID)
+	staffID = strings.TrimSpace(staffID)
+	if eventID == "" || staffID == "" {
+		return domain.ErrInvalidInput
+	}
+	return s.repository.RemoveEventStaff(ctx, eventID, staffID)
+}
+
 func normalizeStaff(input domain.StaffMember) (domain.StaffMember, error) {
 	out := domain.StaffMember{
-		UserID:    strings.TrimSpace(input.UserID),
-		FirstName: strings.TrimSpace(input.FirstName),
-		LastName:  strings.TrimSpace(input.LastName),
-		Role:      strings.TrimSpace(input.Role),
-		Email:     strings.TrimSpace(input.Email),
-		Phone:     strings.TrimSpace(input.Phone),
-		Notes:     strings.TrimSpace(input.Notes),
+		UserID:          strings.TrimSpace(input.UserID),
+		FirstName:       strings.TrimSpace(input.FirstName),
+		LastName:        strings.TrimSpace(input.LastName),
+		Role:            strings.TrimSpace(input.Role),
+		Email:           strings.TrimSpace(input.Email),
+		Phone:           strings.TrimSpace(input.Phone),
+		Notes:           strings.TrimSpace(input.Notes),
+		HourlyRateCents: input.HourlyRateCents,
 	}
 	if out.FirstName == "" && out.LastName == "" && out.UserID == "" {
+		return domain.StaffMember{}, domain.ErrInvalidInput
+	}
+	if out.HourlyRateCents < 0 {
 		return domain.StaffMember{}, domain.ErrInvalidInput
 	}
 	return out, nil

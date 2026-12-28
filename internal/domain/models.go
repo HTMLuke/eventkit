@@ -275,9 +275,10 @@ type OrganizationSettings struct {
 type BillingSettings struct {
 	Profile            string `json:"profile"`
 	DefaultCurrency    string `json:"default_currency"`
-	Language           string `json:"language"`
-	DateFormat         string `json:"date_format"`
-	IBAN               string `json:"iban"`
+	Language                   string `json:"language"`
+	DateFormat                 string `json:"date_format"`
+	DefaultStaffHourlyRateCents int64  `json:"default_staff_hourly_rate_cents"`
+	IBAN                       string `json:"iban"`
 	BIC                string `json:"bic"`
 	EndpointID         string `json:"endpoint_id"`
 	EndpointScheme     string `json:"endpoint_scheme"`
@@ -299,17 +300,29 @@ type WorkspaceSettings struct {
 }
 
 type StaffMember struct {
-	ID        string    `json:"id"`
-	UserID    string    `json:"user_id,omitempty"`
-	Username  string    `json:"username,omitempty"`
-	FirstName string    `json:"first_name"`
-	LastName  string    `json:"last_name"`
-	Role      string    `json:"role"`
-	Email     string    `json:"email"`
-	Phone     string    `json:"phone"`
-	Notes     string    `json:"notes"`
-	CreatedAt time.Time `json:"created_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	ID              string    `json:"id"`
+	UserID          string    `json:"user_id,omitempty"`
+	Username        string    `json:"username,omitempty"`
+	FirstName       string    `json:"first_name"`
+	LastName        string    `json:"last_name"`
+	Role            string    `json:"role"`
+	Email           string    `json:"email"`
+	Phone           string    `json:"phone"`
+	Notes           string    `json:"notes"`
+	HourlyRateCents int64     `json:"hourly_rate_cents"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+type EventStaffAssignment struct {
+	ID              string `json:"id"`
+	EventID         string `json:"event_id"`
+	StaffID         string `json:"staff_id"`
+	FirstName       string `json:"first_name"`
+	LastName        string `json:"last_name"`
+	Username        string `json:"username,omitempty"`
+	Role            string `json:"role"`
+	HourlyRateCents int64  `json:"hourly_rate_cents"`
 }
 
 func CalculateTaxCents(netCents int64, rateBPS int) int64 {

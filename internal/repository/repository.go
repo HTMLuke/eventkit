@@ -123,6 +123,9 @@ type StaffRepository interface {
 	CreateStaff(context.Context, domain.StaffMember) (domain.StaffMember, error)
 	UpdateStaff(context.Context, string, domain.StaffMember) (domain.StaffMember, error)
 	DeleteStaff(context.Context, string) error
+	ListEventStaff(context.Context, string) ([]domain.EventStaffAssignment, error)
+	AddEventStaff(context.Context, string, string) (domain.EventStaffAssignment, error)
+	RemoveEventStaff(context.Context, string, string) error
 }
 
 type Store interface {

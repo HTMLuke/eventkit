@@ -47,11 +47,12 @@ func (s *settingsService) Save(ctx context.Context, input domain.WorkspaceSettin
 	}
 
 	billing := domain.BillingSettings{
-		Profile:            strings.TrimSpace(input.Billing.Profile),
-		DefaultCurrency:    strings.ToUpper(strings.TrimSpace(input.Billing.DefaultCurrency)),
-		Language:           strings.ToLower(strings.TrimSpace(input.Billing.Language)),
-		DateFormat:         strings.ToLower(strings.TrimSpace(input.Billing.DateFormat)),
-		IBAN:               strings.TrimSpace(input.Billing.IBAN),
+		Profile:                     strings.TrimSpace(input.Billing.Profile),
+		DefaultCurrency:             strings.ToUpper(strings.TrimSpace(input.Billing.DefaultCurrency)),
+		Language:                    strings.ToLower(strings.TrimSpace(input.Billing.Language)),
+		DateFormat:                  strings.ToLower(strings.TrimSpace(input.Billing.DateFormat)),
+		DefaultStaffHourlyRateCents: input.Billing.DefaultStaffHourlyRateCents,
+		IBAN:                        strings.TrimSpace(input.Billing.IBAN),
 		BIC:                strings.ToUpper(strings.TrimSpace(input.Billing.BIC)),
 		EndpointID:         strings.TrimSpace(input.Billing.EndpointID),
 		EndpointScheme:     strings.ToUpper(strings.TrimSpace(input.Billing.EndpointScheme)),
@@ -81,6 +82,9 @@ func (s *settingsService) Save(ctx context.Context, input domain.WorkspaceSettin
 	switch billing.Language {
 	case "de", "en":
 	default:
+		return domain.WorkspaceSettings{}, domain.ErrInvalidInput
+	}
+	if billing.DefaultStaffHourlyRateCents < 0 {
 		return domain.WorkspaceSettings{}, domain.ErrInvalidInput
 	}
 	if billing.DateFormat == "" {

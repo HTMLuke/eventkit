@@ -16,11 +16,12 @@ function renderStaffPage() {
       </div>
     </div>
     ${rows.length
-      ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Account</th><th>Role / Position</th><th>Email</th><th>Phone</th><th></th></tr></thead><tbody>
+      ? `<div class="table-wrap"><table><thead><tr><th>Name</th><th>Account</th><th>Role / Position</th><th>Hourly rate</th><th>Email</th><th>Phone</th><th></th></tr></thead><tbody>
         ${rows.map((m) => `<tr>
           <td><strong>${escapeHTML(fullName(m))}</strong></td>
           <td>${m.username ? `<span class="badge">${escapeHTML(m.username)}</span>` : `<span class="muted">No account</span>`}</td>
           <td>${escapeHTML(m.role || "—")}</td>
+          <td>${money(m.hourly_rate_cents || 0)} / h</td>
           <td>${escapeHTML(m.email || "—")}</td>
           <td>${escapeHTML(m.phone || "—")}</td>
           <td><div class="table-actions">
@@ -56,11 +57,22 @@ async function openStaffModal(staffID = "") {
       ].join("")
     : "";
 
+  if (!state.settings) {
+    try {
+      state.settings = await api("/api/settings");
+    } catch {
+      // ignore if non-admin or not configured
+    }
+  }
+  const defaultRate = (state.settings?.billing?.default_staff_hourly_rate_cents || 0) / 100;
+  const hourlyRateValue = isEdit ? String((existing.hourly_rate_cents || 0) / 100) : String(defaultRate);
+
   const body = `<div class="form-grid">
     ${state.currentUser?.role === "admin" ? `<div class="field field-full"><label for="staff-user-id">Linked user account (optional)</label><select id="staff-user-id" name="user_id" class="form-control">${userOptions}</select></div>` : `<input type="hidden" name="user_id" value="${escapeHTML(existing?.user_id || "")}">`}
     ${field("First name", "first_name", "text", false, "e.g. Max", false, existing?.first_name || "")}
     ${field("Last name", "last_name", "text", false, "e.g. Mustermann", false, existing?.last_name || "")}
     ${field("Role / Position", "role", "text", false, "e.g. Sound engineer", true, existing?.role || "")}
+    ${field("Hourly rate (€ / h)", "hourly_rate", "number", false, "0", false, hourlyRateValue)}
     ${field("Email", "email", "email", false, "staff@example.com", false, existing?.email || "")}
     ${field("Phone", "phone", "tel", false, "+49 170 0000000", false, existing?.phone || "")}
     <label class="field field-full"><span>Notes</span><textarea name="notes" class="form-control" rows="2" placeholder="Optional notes">${escapeHTML(existing?.notes || "")}</textarea></label>
@@ -81,7 +93,8 @@ async function openStaffModal(staffID = "") {
         role: (data.role || "").trim(),
         email: (data.email || "").trim(),
         phone: (data.phone || "").trim(),
-        notes: (data.notes || "").trim()
+        notes: (data.notes || "").trim(),
+        hourly_rate_cents: Math.round((Number(data.hourly_rate || 0) || 0) * 100)
       };
       try {
         await api(isEdit ? `/api/staff/${encodeURIComponent(staffID)}` : "/api/staff", {

@@ -22,6 +22,9 @@ func (c *StaffController) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/staff", c.create)
 	mux.HandleFunc("PUT /api/staff/{id}", c.update)
 	mux.HandleFunc("DELETE /api/staff/{id}", c.remove)
+	mux.HandleFunc("GET /api/events/{id}/staff", c.listEventStaff)
+	mux.HandleFunc("POST /api/events/{id}/staff", c.addEventStaff)
+	mux.HandleFunc("DELETE /api/events/{id}/staff/{staffID}", c.removeEventStaff)
 }
 
 func (c *StaffController) list(w http.ResponseWriter, r *http.Request) {
@@ -49,6 +52,30 @@ func (c *StaffController) update(w http.ResponseWriter, r *http.Request) {
 
 func (c *StaffController) remove(w http.ResponseWriter, r *http.Request) {
 	if err := c.service.Delete(r.Context(), r.PathValue("id")); err != nil {
+		respond(c.logger, w, nil, err, http.StatusOK)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (c *StaffController) listEventStaff(w http.ResponseWriter, r *http.Request) {
+	result, err := c.service.ListEventStaff(r.Context(), r.PathValue("id"))
+	respond(c.logger, w, result, err, http.StatusOK)
+}
+
+func (c *StaffController) addEventStaff(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		StaffID string `json:"staff_id"`
+	}
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	result, err := c.service.AddEventStaff(r.Context(), r.PathValue("id"), input.StaffID)
+	respond(c.logger, w, result, err, http.StatusCreated)
+}
+
+func (c *StaffController) removeEventStaff(w http.ResponseWriter, r *http.Request) {
+	if err := c.service.RemoveEventStaff(r.Context(), r.PathValue("id"), r.PathValue("staffID")); err != nil {
 		respond(c.logger, w, nil, err, http.StatusOK)
 		return
 	}

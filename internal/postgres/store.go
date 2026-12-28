@@ -2549,7 +2549,7 @@ func (s *Store) GetWorkspaceSettings(ctx context.Context) (domain.WorkspaceSetti
 	err := s.db.QueryRow(ctx, `
 		SELECT
 			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
-			billing_profile, billing_default_currency, billing_language, billing_date_format, billing_iban, billing_bic,
+			billing_profile, billing_default_currency, billing_language, billing_date_format, default_staff_hourly_rate_cents, billing_iban, billing_bic,
 			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason,
 			quote_intro_de, quote_outro_de, quote_intro_en, quote_outro_en,
 			invoice_intro_de, invoice_outro_de, invoice_intro_en, invoice_outro_en
@@ -2568,6 +2568,7 @@ func (s *Store) GetWorkspaceSettings(ctx context.Context) (domain.WorkspaceSetti
 		&out.Billing.DefaultCurrency,
 		&out.Billing.Language,
 		&out.Billing.DateFormat,
+		&out.Billing.DefaultStaffHourlyRateCents,
 		&out.Billing.IBAN,
 		&out.Billing.BIC,
 		&out.Billing.EndpointID,
@@ -2598,7 +2599,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		INSERT INTO workspace_settings (
 			id,
 			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
-			billing_profile, billing_default_currency, billing_language, billing_date_format, billing_iban, billing_bic,
+			billing_profile, billing_default_currency, billing_language, billing_date_format, default_staff_hourly_rate_cents, billing_iban, billing_bic,
 			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason,
 			quote_intro_de, quote_outro_de, quote_intro_en, quote_outro_en,
 			invoice_intro_de, invoice_outro_de, invoice_intro_en, invoice_outro_en,
@@ -2606,10 +2607,10 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		) VALUES (
 			1,
 			$1, $2, $3, $4, $5, $6, $7, $8,
-			$9, $10, $11, $12, $13, $14,
-			$15, $16, $17, $18,
-			$19, $20, $21, $22,
-			$23, $24, $25, $26,
+			$9, $10, $11, $12, $13, $14, $15,
+			$16, $17, $18, $19,
+			$20, $21, $22, $23,
+			$24, $25, $26, $27,
 			now()
 		)
 		ON CONFLICT (id) DO UPDATE SET
@@ -2625,6 +2626,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 			billing_default_currency = EXCLUDED.billing_default_currency,
 			billing_language = EXCLUDED.billing_language,
 			billing_date_format = EXCLUDED.billing_date_format,
+			default_staff_hourly_rate_cents = EXCLUDED.default_staff_hourly_rate_cents,
 			billing_iban = EXCLUDED.billing_iban,
 			billing_bic = EXCLUDED.billing_bic,
 			billing_endpoint_id = EXCLUDED.billing_endpoint_id,
@@ -2642,7 +2644,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 			updated_at = now()
 		RETURNING
 			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
-			billing_profile, billing_default_currency, billing_language, billing_date_format, billing_iban, billing_bic,
+			billing_profile, billing_default_currency, billing_language, billing_date_format, default_staff_hourly_rate_cents, billing_iban, billing_bic,
 			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason,
 			quote_intro_de, quote_outro_de, quote_intro_en, quote_outro_en,
 			invoice_intro_de, invoice_outro_de, invoice_intro_en, invoice_outro_en
@@ -2659,6 +2661,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		settings.Billing.DefaultCurrency,
 		settings.Billing.Language,
 		settings.Billing.DateFormat,
+		settings.Billing.DefaultStaffHourlyRateCents,
 		settings.Billing.IBAN,
 		settings.Billing.BIC,
 		settings.Billing.EndpointID,
@@ -2686,6 +2689,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		&out.Billing.DefaultCurrency,
 		&out.Billing.Language,
 		&out.Billing.DateFormat,
+		&out.Billing.DefaultStaffHourlyRateCents,
 		&out.Billing.IBAN,
 		&out.Billing.BIC,
 		&out.Billing.EndpointID,
@@ -2719,6 +2723,7 @@ func (s *Store) ListStaff(ctx context.Context) ([]domain.StaffMember, error) {
 			st.email,
 			st.phone,
 			st.notes,
+			st.hourly_rate_cents,
 			st.created_at,
 			st.updated_at
 		FROM staff st
@@ -2734,7 +2739,7 @@ func (s *Store) ListStaff(ctx context.Context) ([]domain.StaffMember, error) {
 		var m domain.StaffMember
 		if err := rows.Scan(
 			&m.ID, &m.UserID, &m.Username, &m.FirstName, &m.LastName,
-			&m.Role, &m.Email, &m.Phone, &m.Notes, &m.CreatedAt, &m.UpdatedAt,
+			&m.Role, &m.Email, &m.Phone, &m.Notes, &m.HourlyRateCents, &m.CreatedAt, &m.UpdatedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -2746,14 +2751,14 @@ func (s *Store) ListStaff(ctx context.Context) ([]domain.StaffMember, error) {
 func (s *Store) CreateStaff(ctx context.Context, input domain.StaffMember) (domain.StaffMember, error) {
 	var m domain.StaffMember
 	err := s.db.QueryRow(ctx, `
-		INSERT INTO staff (user_id, first_name, last_name, role, email, phone, notes)
-		VALUES (NULLIF($1, '')::uuid, $2, $3, $4, $5, $6, $7)
-		RETURNING id::text, COALESCE(user_id::text, ''), first_name, last_name, role, email, phone, notes, created_at, updated_at
+		INSERT INTO staff (user_id, first_name, last_name, role, email, phone, notes, hourly_rate_cents)
+		VALUES (NULLIF($1, '')::uuid, $2, $3, $4, $5, $6, $7, $8)
+		RETURNING id::text, COALESCE(user_id::text, ''), first_name, last_name, role, email, phone, notes, hourly_rate_cents, created_at, updated_at
 	`,
-		input.UserID, input.FirstName, input.LastName, input.Role, input.Email, input.Phone, input.Notes,
+		input.UserID, input.FirstName, input.LastName, input.Role, input.Email, input.Phone, input.Notes, input.HourlyRateCents,
 	).Scan(
 		&m.ID, &m.UserID, &m.FirstName, &m.LastName,
-		&m.Role, &m.Email, &m.Phone, &m.Notes, &m.CreatedAt, &m.UpdatedAt,
+		&m.Role, &m.Email, &m.Phone, &m.Notes, &m.HourlyRateCents, &m.CreatedAt, &m.UpdatedAt,
 	)
 	if err != nil {
 		var pgErr *pgconn.PgError
@@ -2782,14 +2787,15 @@ func (s *Store) UpdateStaff(ctx context.Context, id string, input domain.StaffMe
 			email = $6,
 			phone = $7,
 			notes = $8,
+			hourly_rate_cents = $9,
 			updated_at = now()
 		WHERE id = $1::uuid
-		RETURNING id::text, COALESCE(user_id::text, ''), first_name, last_name, role, email, phone, notes, created_at, updated_at
+		RETURNING id::text, COALESCE(user_id::text, ''), first_name, last_name, role, email, phone, notes, hourly_rate_cents, created_at, updated_at
 	`,
-		id, input.UserID, input.FirstName, input.LastName, input.Role, input.Email, input.Phone, input.Notes,
+		id, input.UserID, input.FirstName, input.LastName, input.Role, input.Email, input.Phone, input.Notes, input.HourlyRateCents,
 	).Scan(
 		&m.ID, &m.UserID, &m.FirstName, &m.LastName,
-		&m.Role, &m.Email, &m.Phone, &m.Notes, &m.CreatedAt, &m.UpdatedAt,
+		&m.Role, &m.Email, &m.Phone, &m.Notes, &m.HourlyRateCents, &m.CreatedAt, &m.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.StaffMember{}, domain.ErrNotFound
@@ -2811,6 +2817,86 @@ func (s *Store) UpdateStaff(ctx context.Context, id string, input domain.StaffMe
 
 func (s *Store) DeleteStaff(ctx context.Context, id string) error {
 	tag, err := s.db.Exec(ctx, `DELETE FROM staff WHERE id = $1::uuid`, id)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return domain.ErrInvalidInput
+		}
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) ListEventStaff(ctx context.Context, eventID string) ([]domain.EventStaffAssignment, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT
+			es.id::text,
+			es.event_id::text,
+			es.staff_id::text,
+			st.first_name,
+			st.last_name,
+			COALESCE(u.username, ''),
+			st.role,
+			st.hourly_rate_cents
+		FROM event_staff es
+		JOIN staff st ON st.id = es.staff_id
+		LEFT JOIN users u ON u.id = st.user_id
+		WHERE es.event_id = $1::uuid
+		ORDER BY LOWER(st.last_name), LOWER(st.first_name), es.created_at
+	`, eventID)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return nil, domain.ErrInvalidInput
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.EventStaffAssignment, 0)
+	for rows.Next() {
+		var a domain.EventStaffAssignment
+		if err := rows.Scan(
+			&a.ID, &a.EventID, &a.StaffID, &a.FirstName, &a.LastName,
+			&a.Username, &a.Role, &a.HourlyRateCents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, a)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) AddEventStaff(ctx context.Context, eventID, staffID string) (domain.EventStaffAssignment, error) {
+	var a domain.EventStaffAssignment
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO event_staff (event_id, staff_id)
+		VALUES ($1::uuid, $2::uuid)
+		ON CONFLICT (event_id, staff_id) DO UPDATE SET staff_id = EXCLUDED.staff_id
+		RETURNING id::text, event_id::text, staff_id::text
+	`, eventID, staffID).Scan(&a.ID, &a.EventID, &a.StaffID)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && (pgErr.Code == "22P02" || pgErr.Code == "23503") {
+			return domain.EventStaffAssignment{}, domain.ErrInvalidInput
+		}
+		return domain.EventStaffAssignment{}, err
+	}
+	_ = s.db.QueryRow(ctx, `
+		SELECT st.first_name, st.last_name, COALESCE(u.username, ''), st.role, st.hourly_rate_cents
+		FROM staff st
+		LEFT JOIN users u ON u.id = st.user_id
+		WHERE st.id = $1::uuid
+	`, staffID).Scan(&a.FirstName, &a.LastName, &a.Username, &a.Role, &a.HourlyRateCents)
+	return a, nil
+}
+
+func (s *Store) RemoveEventStaff(ctx context.Context, eventID, staffID string) error {
+	tag, err := s.db.Exec(ctx, `
+		DELETE FROM event_staff WHERE event_id = $1::uuid AND staff_id = $2::uuid
+	`, eventID, staffID)
 	if err != nil {
 		var pgErr *pgconn.PgError
 		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
