@@ -604,7 +604,12 @@ func (s *Store) ListEvents(ctx context.Context) ([]domain.Event, error) {
 }
 
 func (s *Store) CreateEvent(ctx context.Context, event domain.Event) (domain.Event, error) {
-	err := s.db.QueryRow(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.Event{}, err
+	}
+	defer tx.Rollback(ctx)
+	err = tx.QueryRow(ctx, `
 		INSERT INTO events (name, customer_id, customer_name, location, starts_on, ends_on, status)
 		VALUES ($1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7)
 		RETURNING id::text, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`,
@@ -612,6 +617,20 @@ func (s *Store) CreateEvent(ctx context.Context, event domain.Event) (domain.Eve
 	).Scan(&event.ID, &event.CreatedAt)
 	if err != nil {
 		return domain.Event{}, fmt.Errorf("create event: %w", err)
+	}
+	for _, day := range event.Schedule {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO event_schedule_days (event_id, day_date, start_time, end_time)
+			VALUES ($1::uuid, $2::date, $3, $4)
+			ON CONFLICT (event_id, day_date) DO UPDATE SET
+				start_time = EXCLUDED.start_time,
+				end_time = EXCLUDED.end_time
+		`, event.ID, day.Date, day.StartTime, day.EndTime); err != nil {
+			return domain.Event{}, fmt.Errorf("save event schedule day: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Event{}, err
 	}
 	return event, nil
 }
@@ -2530,7 +2549,7 @@ func (s *Store) GetWorkspaceSettings(ctx context.Context) (domain.WorkspaceSetti
 	err := s.db.QueryRow(ctx, `
 		SELECT
 			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
-			billing_profile, billing_default_currency, billing_language, billing_iban, billing_bic,
+			billing_profile, billing_default_currency, billing_language, billing_date_format, billing_iban, billing_bic,
 			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason,
 			quote_intro_de, quote_outro_de, quote_intro_en, quote_outro_en,
 			invoice_intro_de, invoice_outro_de, invoice_intro_en, invoice_outro_en
@@ -2548,6 +2567,7 @@ func (s *Store) GetWorkspaceSettings(ctx context.Context) (domain.WorkspaceSetti
 		&out.Billing.Profile,
 		&out.Billing.DefaultCurrency,
 		&out.Billing.Language,
+		&out.Billing.DateFormat,
 		&out.Billing.IBAN,
 		&out.Billing.BIC,
 		&out.Billing.EndpointID,
@@ -2578,7 +2598,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		INSERT INTO workspace_settings (
 			id,
 			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
-			billing_profile, billing_default_currency, billing_language, billing_iban, billing_bic,
+			billing_profile, billing_default_currency, billing_language, billing_date_format, billing_iban, billing_bic,
 			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason,
 			quote_intro_de, quote_outro_de, quote_intro_en, quote_outro_en,
 			invoice_intro_de, invoice_outro_de, invoice_intro_en, invoice_outro_en,
@@ -2586,10 +2606,10 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		) VALUES (
 			1,
 			$1, $2, $3, $4, $5, $6, $7, $8,
-			$9, $10, $11, $12, $13,
-			$14, $15, $16, $17,
-			$18, $19, $20, $21,
-			$22, $23, $24, $25,
+			$9, $10, $11, $12, $13, $14,
+			$15, $16, $17, $18,
+			$19, $20, $21, $22,
+			$23, $24, $25, $26,
 			now()
 		)
 		ON CONFLICT (id) DO UPDATE SET
@@ -2604,6 +2624,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 			billing_profile = EXCLUDED.billing_profile,
 			billing_default_currency = EXCLUDED.billing_default_currency,
 			billing_language = EXCLUDED.billing_language,
+			billing_date_format = EXCLUDED.billing_date_format,
 			billing_iban = EXCLUDED.billing_iban,
 			billing_bic = EXCLUDED.billing_bic,
 			billing_endpoint_id = EXCLUDED.billing_endpoint_id,
@@ -2621,7 +2642,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 			updated_at = now()
 		RETURNING
 			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
-			billing_profile, billing_default_currency, billing_language, billing_iban, billing_bic,
+			billing_profile, billing_default_currency, billing_language, billing_date_format, billing_iban, billing_bic,
 			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason,
 			quote_intro_de, quote_outro_de, quote_intro_en, quote_outro_en,
 			invoice_intro_de, invoice_outro_de, invoice_intro_en, invoice_outro_en
@@ -2637,6 +2658,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		settings.Billing.Profile,
 		settings.Billing.DefaultCurrency,
 		settings.Billing.Language,
+		settings.Billing.DateFormat,
 		settings.Billing.IBAN,
 		settings.Billing.BIC,
 		settings.Billing.EndpointID,
@@ -2663,6 +2685,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		&out.Billing.Profile,
 		&out.Billing.DefaultCurrency,
 		&out.Billing.Language,
+		&out.Billing.DateFormat,
 		&out.Billing.IBAN,
 		&out.Billing.BIC,
 		&out.Billing.EndpointID,

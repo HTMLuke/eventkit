@@ -50,6 +50,7 @@ func (s *settingsService) Save(ctx context.Context, input domain.WorkspaceSettin
 		Profile:            strings.TrimSpace(input.Billing.Profile),
 		DefaultCurrency:    strings.ToUpper(strings.TrimSpace(input.Billing.DefaultCurrency)),
 		Language:           strings.ToLower(strings.TrimSpace(input.Billing.Language)),
+		DateFormat:         strings.ToLower(strings.TrimSpace(input.Billing.DateFormat)),
 		IBAN:               strings.TrimSpace(input.Billing.IBAN),
 		BIC:                strings.ToUpper(strings.TrimSpace(input.Billing.BIC)),
 		EndpointID:         strings.TrimSpace(input.Billing.EndpointID),
@@ -79,6 +80,14 @@ func (s *settingsService) Save(ctx context.Context, input domain.WorkspaceSettin
 	}
 	switch billing.Language {
 	case "de", "en":
+	default:
+		return domain.WorkspaceSettings{}, domain.ErrInvalidInput
+	}
+	if billing.DateFormat == "" {
+		billing.DateFormat = "dd/mm/yyyy"
+	}
+	switch billing.DateFormat {
+	case "dd/mm/yyyy", "dd.mm.yyyy", "mm/dd/yyyy", "yyyy-mm-dd":
 	default:
 		return domain.WorkspaceSettings{}, domain.ErrInvalidInput
 	}

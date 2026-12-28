@@ -38,6 +38,21 @@ func (s *eventService) CreateEvent(ctx context.Context, event domain.Event) (dom
 		startErr != nil || endErr != nil || end.Before(start) {
 		return domain.Event{}, domain.ErrInvalidInput
 	}
+	for i, day := range event.Schedule {
+		d, err := time.Parse("2006-01-02", strings.TrimSpace(day.Date))
+		st := strings.TrimSpace(day.StartTime)
+		et := strings.TrimSpace(day.EndTime)
+		if err != nil || d.Before(start) || d.After(end) {
+			return domain.Event{}, domain.ErrInvalidInput
+		}
+		if _, err := time.Parse("15:04", st); err != nil {
+			return domain.Event{}, domain.ErrInvalidInput
+		}
+		if _, err := time.Parse("15:04", et); err != nil || et <= st {
+			return domain.Event{}, domain.ErrInvalidInput
+		}
+		event.Schedule[i] = domain.EventScheduleDay{Date: d.Format("2006-01-02"), StartTime: st, EndTime: et}
+	}
 	event.Status = "confirmed"
 	return s.repository.CreateEvent(ctx, event)
 }

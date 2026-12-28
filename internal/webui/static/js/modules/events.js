@@ -14,7 +14,14 @@ function eventCard(event) {
   </article>`;
 }
 
-function openEventModal(preselectedCustomerID = "") {
+async function openEventModal(preselectedCustomerID = "") {
+  if (!state.settings) {
+    try {
+      state.settings = await api("/api/settings");
+    } catch {
+      // ignore if user is not admin or settings not yet created
+    }
+  }
   const today = new Date().toISOString().slice(0, 10);
   const customers = Array.isArray(state.customers) ? state.customers : [];
   const customerOptions = [
@@ -40,6 +47,16 @@ function openEventModal(preselectedCustomerID = "") {
       ${field("Location / venue", "location", "text", true, "Venue or address", true)}
       ${field("Start date", "starts_on", "date", true, "", false, today)}
       ${field("End date", "ends_on", "date", true, "", false, today)}
+    </div>
+    <div id="event-schedule-section" style="margin-top:16px">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px">
+        <div>
+          <strong style="font-size:13px;color:var(--ink,#1d2b3e)">Daily schedule</strong>
+          <div style="font-size:11px;color:var(--muted,#64748b)">Set start and end times for each day of the event.</div>
+        </div>
+        <button type="button" id="event-schedule-apply-all" class="text-button" hidden>Apply first day to all</button>
+      </div>
+      <div id="event-schedule-rows" style="display:flex;flex-direction:column;gap:8px"></div>
     </div>`,
     "Create event",
     async (event) => {
@@ -50,14 +67,22 @@ function openEventModal(preselectedCustomerID = "") {
       const selectedOption = select?.selectedOptions?.[0];
       const customerName = selectedOption?.dataset?.name || "";
 
+      const schedule = [...form.querySelectorAll(".event-schedule-row")].map((row) => ({
+        date: row.dataset.date,
+        start_time: row.querySelector(".schedule-start").value || "09:00",
+        end_time: row.querySelector(".schedule-end").value || "17:00",
+      }));
+
       const payload = {
-        ...data,
+        name: data.name,
+        location: data.location,
+        starts_on: data.starts_on,
+        ends_on: data.ends_on,
         customer_name: customerName,
+        schedule,
       };
       if (data.customer_id) {
         payload.customer_id = data.customer_id;
-      } else {
-        delete payload.customer_id;
       }
 
       try {
@@ -70,6 +95,74 @@ function openEventModal(preselectedCustomerID = "") {
       }
     }
   );
+
+  const startInput = document.querySelector('[name="starts_on"]');
+  const endInput = document.querySelector('[name="ends_on"]');
+  const rowsContainer = document.querySelector("#event-schedule-rows");
+  const applyAllBtn = document.querySelector("#event-schedule-apply-all");
+  const savedTimes = new Map();
+
+  const renderScheduleRows = () => {
+    if (!rowsContainer || !startInput || !endInput) return;
+    for (const row of rowsContainer.querySelectorAll(".event-schedule-row")) {
+      savedTimes.set(row.dataset.date, {
+        start: row.querySelector(".schedule-start").value,
+        end: row.querySelector(".schedule-end").value,
+      });
+    }
+    const startVal = startInput.value;
+    const endVal = endInput.value;
+    if (!startVal || !endVal || endVal < startVal) {
+      rowsContainer.innerHTML = `<div style="font-size:12px;color:var(--muted,#64748b)">Select a valid start and end date to configure times.</div>`;
+      if (applyAllBtn) applyAllBtn.hidden = true;
+      return;
+    }
+    const days = [];
+    const cursor = new Date(`${startVal}T00:00:00`);
+    const last = new Date(`${endVal}T00:00:00`);
+    while (cursor <= last && days.length < 60) {
+      const iso = `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}-${String(cursor.getDate()).padStart(2, "0")}`;
+      const locale = state.settings?.billing?.language === "en" ? "en-US" : "de-DE";
+      const weekday = cursor.toLocaleDateString(locale, { weekday: "short" });
+      const label = `${weekday}, ${formatDate(iso)}`;
+      days.push({ iso, label });
+      cursor.setDate(cursor.getDate() + 1);
+    }
+    if (applyAllBtn) applyAllBtn.hidden = days.length < 2;
+      rowsContainer.innerHTML = days.map(({ iso, label }) => {
+      const prev = savedTimes.get(iso) || { start: "09:00", end: "17:00" };
+        return `<div class="event-schedule-row" data-date="${iso}" style="display:grid;grid-template-columns:1fr auto auto auto;align-items:center;gap:8px;padding:8px 10px;border:1px solid var(--border,#e4e9ef);border-radius:8px;background:#f8fafc">
+          <span style="font-size:12px;font-weight:600;color:#1d2b3e">${escapeHTML(label)}</span>
+          <input type="time" class="form-control schedule-start" value="${prev.start}" required aria-label="Start time ${escapeHTML(label)}" style="width:auto;min-width:104px;padding:6px 8px">
+          <span style="font-size:12px;color:var(--muted,#64748b)">–</span>
+          <input type="time" class="form-control schedule-end" value="${prev.end}" required aria-label="End time ${escapeHTML(label)}" style="width:auto;min-width:104px;padding:6px 8px">
+        </div>`;
+      }).join("");
+    };
+
+  if (startInput && endInput) {
+    startInput.addEventListener("change", () => {
+      if (endInput.value && endInput.value < startInput.value) {
+        endInput.value = startInput.value;
+      }
+      renderScheduleRows();
+    });
+    endInput.addEventListener("change", renderScheduleRows);
+  }
+  if (applyAllBtn && rowsContainer) {
+    applyAllBtn.addEventListener("click", () => {
+      const rows = [...rowsContainer.querySelectorAll(".event-schedule-row")];
+      if (!rows.length) return;
+      const firstStart = rows[0].querySelector(".schedule-start").value;
+      const firstEnd = rows[0].querySelector(".schedule-end").value;
+      rows.slice(1).forEach((row) => {
+        row.querySelector(".schedule-start").value = firstStart;
+        row.querySelector(".schedule-end").value = firstEnd;
+      });
+      toast("Applied first day times to all days");
+    });
+  }
+  renderScheduleRows();
 }
 
 function deleteEvent(eventID) {

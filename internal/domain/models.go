@@ -43,16 +43,23 @@ type Material struct {
 	CreatedAt      time.Time `json:"created_at"`
 }
 
+type EventScheduleDay struct {
+	Date      string `json:"date"`
+	StartTime string `json:"start_time"`
+	EndTime   string `json:"end_time"`
+}
+
 type Event struct {
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	CustomerID   string `json:"customer_id,omitempty"`
-	CustomerName string `json:"customer_name"`
-	Location     string `json:"location"`
-	StartsOn     string `json:"starts_on"`
-	EndsOn       string `json:"ends_on"`
-	Status       string `json:"status"`
-	CreatedAt    string `json:"created_at"`
+	ID           string             `json:"id"`
+	Name         string             `json:"name"`
+	CustomerID   string             `json:"customer_id,omitempty"`
+	CustomerName string             `json:"customer_name"`
+	Location     string             `json:"location"`
+	StartsOn     string             `json:"starts_on"`
+	EndsOn       string             `json:"ends_on"`
+	Status       string             `json:"status"`
+	Schedule     []EventScheduleDay `json:"schedule,omitempty"`
+	CreatedAt    string             `json:"created_at"`
 }
 
 type PackingLine struct {
@@ -269,6 +276,7 @@ type BillingSettings struct {
 	Profile            string `json:"profile"`
 	DefaultCurrency    string `json:"default_currency"`
 	Language           string `json:"language"`
+	DateFormat         string `json:"date_format"`
 	IBAN               string `json:"iban"`
 	BIC                string `json:"bic"`
 	EndpointID         string `json:"endpoint_id"`
