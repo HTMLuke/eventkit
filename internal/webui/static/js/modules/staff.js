@@ -69,9 +69,9 @@ async function openStaffModal(staffID = "") {
 
   const body = `<div class="form-grid">
     ${state.currentUser?.role === "admin" ? `<div class="field field-full"><label for="staff-user-id">Linked user account (optional)</label><select id="staff-user-id" name="user_id" class="form-control">${userOptions}</select></div>` : `<input type="hidden" name="user_id" value="${escapeHTML(existing?.user_id || "")}">`}
-    ${field("First name", "first_name", "text", false, "e.g. Max", false, existing?.first_name || "")}
-    ${field("Last name", "last_name", "text", false, "e.g. Mustermann", false, existing?.last_name || "")}
-    ${field("Role / Position", "role", "text", false, "e.g. Sound engineer", true, existing?.role || "")}
+    ${field("First name", "first_name", "text", true, "e.g. Max", false, existing?.first_name || "")}
+    ${field("Last name", "last_name", "text", true, "e.g. Mustermann", false, existing?.last_name || "")}
+    ${field("Role / Position", "role", "text", true, "e.g. Sound engineer", true, existing?.role || "")}
     ${field("Hourly rate (€ / h)", "hourly_rate", "number", false, "0", false, hourlyRateValue)}
     ${field("Email", "email", "email", false, "staff@example.com", false, existing?.email || "")}
     ${field("Phone", "phone", "tel", false, "+49 170 0000000", false, existing?.phone || "")}

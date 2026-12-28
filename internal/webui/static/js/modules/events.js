@@ -911,6 +911,7 @@ async function openInvoiceFromEvent(eventID, kind = "invoice") {
 
   try {
     const packingLinesPromise = api(`/api/events/${eventID}/packing-list`);
+    const eventStaffPromise = api(`/api/events/${eventID}/staff`).catch(() => []);
 
     let customersPromise;
     if (Array.isArray(state.customers) && state.customers.length > 0) {
@@ -927,11 +928,22 @@ async function openInvoiceFromEvent(eventID, kind = "invoice") {
       });
     }
 
-    const [packingLines, customers] = await Promise.all([packingLinesPromise, customersPromise]);
+    const [packingLines, eventStaff, customers] = await Promise.all([
+      packingLinesPromise,
+      eventStaffPromise,
+      customersPromise,
+    ]);
 
-    if (!Array.isArray(packingLines) || packingLines.length === 0) {
-      console.warn("[openInvoiceFromEvent] Packing list empty or invalid", { eventID, packingLines });
-      toast("Add equipment to the packing list before creating an invoice", true);
+    const hasPacking = Array.isArray(packingLines) && packingLines.length > 0;
+    const hasStaff = Array.isArray(eventStaff) && eventStaff.length > 0;
+
+    if (!hasPacking && !hasStaff) {
+      console.warn("[openInvoiceFromEvent] Packing list and staff empty or invalid", {
+        eventID,
+        packingLines,
+        eventStaff,
+      });
+      toast("Add equipment or staff to the packing list before creating an invoice", true);
       return;
     }
 
@@ -982,7 +994,7 @@ async function openInvoiceFromEvent(eventID, kind = "invoice") {
     }
 
     const lines = [];
-    for (const line of packingLines) {
+    for (const line of packingLines || []) {
       const quantity = Number(line.quantity) || 0;
       if (quantity <= 0) {
         console.warn("[openInvoiceFromEvent] Skipping packing line with quantity <= 0", line);
@@ -1013,8 +1025,48 @@ async function openInvoiceFromEvent(eventID, kind = "invoice") {
       });
     }
 
+    const calcEventHours = () => {
+      if (Array.isArray(event.schedule) && event.schedule.length > 0) {
+        let total = 0;
+        for (const entry of event.schedule) {
+          const [sh, sm] = String(entry.start_time || "09:00").split(":").map(Number);
+          const [eh, em] = String(entry.end_time || "17:00").split(":").map(Number);
+          const diff = (eh * 60 + (em || 0) - (sh * 60 + (sm || 0))) / 60;
+          if (diff > 0) total += diff;
+        }
+        if (total > 0) return total;
+      }
+      return days * 8;
+    };
+
+    const billableHours = Math.max(1, Math.round(calcEventHours()));
+
+    for (const member of eventStaff || []) {
+      const hourlyRateCents = Number(member.hourly_rate_cents) || 0;
+      const name =
+        [member.first_name, member.last_name].filter(Boolean).join(" ").trim() ||
+        member.username ||
+        "Staff";
+      const rawRole = String(member.role || "").trim();
+      const isDefaultRole = ["staff", "crew", "personal", "mitarbeiter"].includes(rawRole.toLowerCase());
+      const rolePart = rawRole && !isDefaultRole ? ` (${rawRole})` : "";
+      const hourLabel = billableHours === 1 ? "hour" : "hours";
+
+      lines.push({
+        description: `${name}${rolePart} · ${billableHours} ${hourLabel}`,
+        quantity: billableHours,
+        unit_cents: hourlyRateCents,
+        tag: "Staff",
+        tax_rate_bps: 1900,
+      });
+    }
+
     if (lines.length === 0) {
-      console.warn("[openInvoiceFromEvent] No valid invoice lines generated", { eventID, packingLines });
+      console.warn("[openInvoiceFromEvent] No valid invoice lines generated", {
+        eventID,
+        packingLines,
+        eventStaff,
+      });
       toast("No valid items to create an invoice", true);
       return;
     }
@@ -1022,7 +1074,6 @@ async function openInvoiceFromEvent(eventID, kind = "invoice") {
     const customerID = customer?.id ?? event?.customer_id ?? null;
     openDocumentModal(kind, { event, customer, customer_id: customerID, lines });
 
-    // Kurz warten, falls das Modal asynchron/im nächsten Tick rendert
     requestAnimationFrame(() => {
       fillInvoiceCustomerFields(customer, event);
     });
