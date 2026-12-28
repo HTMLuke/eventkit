@@ -1510,9 +1510,9 @@ func (s *Store) GetAuthUserByUsername(ctx context.Context, username string) (dom
 	var user domain.User
 	var passwordHash string
 	err := s.db.QueryRow(ctx, `
-		SELECT id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at, password_hash
+		SELECT id::text, username, first_name, last_name, role, password_change_required, totp_enabled, passkey_enabled, created_at, password_hash
 		FROM users WHERE username = $1`, username,
-	).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt, &passwordHash)
+	).Scan(&user.ID, &user.Username, &user.FirstName, &user.LastName, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt, &passwordHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, "", domain.ErrUnauthorized
 	}
@@ -1523,9 +1523,9 @@ func (s *Store) GetAuthUserByID(ctx context.Context, id string) (domain.User, st
 	var user domain.User
 	var passwordHash string
 	err := s.db.QueryRow(ctx, `
-		SELECT id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at, password_hash
+		SELECT id::text, username, first_name, last_name, role, password_change_required, totp_enabled, passkey_enabled, created_at, password_hash
 		FROM users WHERE id = $1`, id,
-	).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt, &passwordHash)
+	).Scan(&user.ID, &user.Username, &user.FirstName, &user.LastName, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt, &passwordHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, "", domain.ErrNotFound
 	}
@@ -1534,7 +1534,7 @@ func (s *Store) GetAuthUserByID(ctx context.Context, id string) (domain.User, st
 
 func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at
+		SELECT id::text, username, first_name, last_name, role, password_change_required, totp_enabled, passkey_enabled, created_at
 		FROM users ORDER BY username`)
 	if err != nil {
 		return nil, err
@@ -1543,7 +1543,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 	users := make([]domain.User, 0)
 	for rows.Next() {
 		var user domain.User
-		if err := rows.Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt); err != nil {
+		if err := rows.Scan(&user.ID, &user.Username, &user.FirstName, &user.LastName, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt); err != nil {
 			return nil, err
 		}
 		users = append(users, user)
@@ -1551,7 +1551,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 	return users, rows.Err()
 }
 
-func (s *Store) CreateUser(ctx context.Context, username, passwordHash, role string) (domain.User, error) {
+func (s *Store) CreateUser(ctx context.Context, username, passwordHash, role, firstName, lastName string) (domain.User, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return domain.User{}, err
@@ -1564,11 +1564,11 @@ func (s *Store) CreateUser(ctx context.Context, username, passwordHash, role str
 	}
 	var user domain.User
 	err = tx.QueryRow(ctx, `
-		INSERT INTO users (username, password_hash, role)
-		VALUES ($1, $2, $3)
-		RETURNING id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
-		username, passwordHash, role,
-	).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
+		INSERT INTO users (username, password_hash, role, first_name, last_name)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING id::text, username, first_name, last_name, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
+		username, passwordHash, role, firstName, lastName,
+	).Scan(&user.ID, &user.Username, &user.FirstName, &user.LastName, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
 	if err != nil {
 		return domain.User{}, mapUserWriteError(err)
 	}
@@ -1578,7 +1578,7 @@ func (s *Store) CreateUser(ctx context.Context, username, passwordHash, role str
 	return user, nil
 }
 
-func (s *Store) UpdateUser(ctx context.Context, id, username, passwordHash, role string) (domain.User, error) {
+func (s *Store) UpdateUser(ctx context.Context, id, username, passwordHash, role, firstName, lastName string) (domain.User, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return domain.User{}, err
@@ -1606,20 +1606,21 @@ func (s *Store) UpdateUser(ctx context.Context, id, username, passwordHash, role
 	}
 	if passwordHash == "" {
 		err = tx.QueryRow(ctx, `
-			UPDATE users SET username = $2, role = $3, updated_at = now()
+			UPDATE users SET username = $2, role = $3, first_name = $4, last_name = $5, updated_at = now()
 			WHERE id = $1
-			RETURNING id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
-			id, username, role,
-		).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
+			RETURNING id::text, username, first_name, last_name, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
+			id, username, role, firstName, lastName,
+		).Scan(&user.ID, &user.Username, &user.FirstName, &user.LastName, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
 	} else {
 		err = tx.QueryRow(ctx, `
-			UPDATE users SET username = $2, password_hash = $3, role = $4, password_change_required = true,
+			UPDATE users SET username = $2, password_hash = $3, role = $4, first_name = $5, last_name = $6,
+			                 password_change_required = true,
 			                 totp_secret_encrypted = NULL, totp_enabled = false, totp_last_step = 0,
 			                 passkey_enabled = false, updated_at = now()
 			WHERE id = $1
-			RETURNING id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
-			id, username, passwordHash, role,
-		).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
+			RETURNING id::text, username, first_name, last_name, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
+			id, username, passwordHash, role, firstName, lastName,
+		).Scan(&user.ID, &user.Username, &user.FirstName, &user.LastName, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, domain.ErrNotFound
@@ -2681,4 +2682,121 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		return domain.WorkspaceSettings{}, err
 	}
 	return out, nil
+}
+
+func (s *Store) ListStaff(ctx context.Context) ([]domain.StaffMember, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT
+			st.id::text,
+			COALESCE(st.user_id::text, ''),
+			COALESCE(u.username, ''),
+			st.first_name,
+			st.last_name,
+			st.role,
+			st.email,
+			st.phone,
+			st.notes,
+			st.created_at,
+			st.updated_at
+		FROM staff st
+		LEFT JOIN users u ON u.id = st.user_id
+		ORDER BY LOWER(st.last_name), LOWER(st.first_name), st.created_at
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.StaffMember, 0)
+	for rows.Next() {
+		var m domain.StaffMember
+		if err := rows.Scan(
+			&m.ID, &m.UserID, &m.Username, &m.FirstName, &m.LastName,
+			&m.Role, &m.Email, &m.Phone, &m.Notes, &m.CreatedAt, &m.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, m)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) CreateStaff(ctx context.Context, input domain.StaffMember) (domain.StaffMember, error) {
+	var m domain.StaffMember
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO staff (user_id, first_name, last_name, role, email, phone, notes)
+		VALUES (NULLIF($1, '')::uuid, $2, $3, $4, $5, $6, $7)
+		RETURNING id::text, COALESCE(user_id::text, ''), first_name, last_name, role, email, phone, notes, created_at, updated_at
+	`,
+		input.UserID, input.FirstName, input.LastName, input.Role, input.Email, input.Phone, input.Notes,
+	).Scan(
+		&m.ID, &m.UserID, &m.FirstName, &m.LastName,
+		&m.Role, &m.Email, &m.Phone, &m.Notes, &m.CreatedAt, &m.UpdatedAt,
+	)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			if pgErr.Code == "23505" {
+				return domain.StaffMember{}, domain.ErrAlreadyExists
+			}
+			if pgErr.Code == "22P02" || pgErr.Code == "23503" {
+				return domain.StaffMember{}, domain.ErrInvalidInput
+			}
+		}
+		return domain.StaffMember{}, err
+	}
+	return m, nil
+}
+
+func (s *Store) UpdateStaff(ctx context.Context, id string, input domain.StaffMember) (domain.StaffMember, error) {
+	var m domain.StaffMember
+	err := s.db.QueryRow(ctx, `
+		UPDATE staff
+		SET
+			user_id = NULLIF($2, '')::uuid,
+			first_name = $3,
+			last_name = $4,
+			role = $5,
+			email = $6,
+			phone = $7,
+			notes = $8,
+			updated_at = now()
+		WHERE id = $1::uuid
+		RETURNING id::text, COALESCE(user_id::text, ''), first_name, last_name, role, email, phone, notes, created_at, updated_at
+	`,
+		id, input.UserID, input.FirstName, input.LastName, input.Role, input.Email, input.Phone, input.Notes,
+	).Scan(
+		&m.ID, &m.UserID, &m.FirstName, &m.LastName,
+		&m.Role, &m.Email, &m.Phone, &m.Notes, &m.CreatedAt, &m.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.StaffMember{}, domain.ErrNotFound
+	}
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			if pgErr.Code == "23505" {
+				return domain.StaffMember{}, domain.ErrAlreadyExists
+			}
+			if pgErr.Code == "22P02" || pgErr.Code == "23503" {
+				return domain.StaffMember{}, domain.ErrInvalidInput
+			}
+		}
+		return domain.StaffMember{}, err
+	}
+	return m, nil
+}
+
+func (s *Store) DeleteStaff(ctx context.Context, id string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM staff WHERE id = $1::uuid`, id)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return domain.ErrInvalidInput
+		}
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
 }

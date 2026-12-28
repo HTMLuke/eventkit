@@ -290,6 +290,20 @@ type WorkspaceSettings struct {
 	Billing      BillingSettings      `json:"billing"`
 }
 
+type StaffMember struct {
+	ID        string    `json:"id"`
+	UserID    string    `json:"user_id,omitempty"`
+	Username  string    `json:"username,omitempty"`
+	FirstName string    `json:"first_name"`
+	LastName  string    `json:"last_name"`
+	Role      string    `json:"role"`
+	Email     string    `json:"email"`
+	Phone     string    `json:"phone"`
+	Notes     string    `json:"notes"`
+	CreatedAt time.Time `json:"created_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
 func CalculateTaxCents(netCents int64, rateBPS int) int64 {
 	return (netCents/10000)*int64(rateBPS) + ((netCents%10000)*int64(rateBPS)+5000)/10000
 }

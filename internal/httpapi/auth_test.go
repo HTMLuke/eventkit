@@ -52,11 +52,11 @@ func (authTestService) ChangeOwnPassword(context.Context, string, string, string
 func (authTestService) Users(context.Context) ([]domain.User, error) {
 	return []domain.User{}, nil
 }
-func (authTestService) CreateUser(_ context.Context, username, _, role string) (domain.User, error) {
-	return domain.User{ID: "new-id", Username: username, Role: role}, nil
+func (authTestService) CreateUser(_ context.Context, username, _, role, firstName, lastName string) (domain.User, error) {
+	return domain.User{ID: "new-id", Username: username, Role: role, FirstName: firstName, LastName: lastName}, nil
 }
-func (authTestService) UpdateUser(_ context.Context, id, username, _, role string) (domain.User, error) {
-	return domain.User{ID: id, Username: username, Role: role}, nil
+func (authTestService) UpdateUser(_ context.Context, id, username, _, role, firstName, lastName string) (domain.User, error) {
+	return domain.User{ID: id, Username: username, Role: role, FirstName: firstName, LastName: lastName}, nil
 }
 func (authTestService) BeginTOTPEnrollment(context.Context, string, string) (service.TOTPEnrollment, error) {
 	return service.TOTPEnrollment{}, nil

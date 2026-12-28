@@ -24,6 +24,7 @@ const state = {
   customers: [],
   selectedCustomer: null,
   customerFilter: "",
+  staff: [],
 };
 
 const titles = {
@@ -34,6 +35,7 @@ const titles = {
   events: ["Events & packing", "Plan upcoming jobs and build the packing lists."],
   documents: ["Quotes & invoices", "Create customer documents and export UBL XML."],
   customers: ["Customers", "Manage your customer database and their billing addresses."],
+  staff: ["Staff", "Manage internal users and external crew without an account."],
   users: ["Users and access", "Manage user accounts and their workspace access."],
   tags: ["Tags", "Organize materials and cases with shared tags."],
   settings: ["Workspace settings", "Organization details and EN 16931 billing defaults."]
