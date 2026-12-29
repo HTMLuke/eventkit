@@ -53,7 +53,7 @@ button { cursor: pointer; }
 .security-logout { width: 100%; margin-top: 18px; }
 
 .app-shell { min-height: 100vh; display: flex; }
-.sidebar { width: 250px; background: var(--navy); color: #d7dfeb; padding: 27px 16px 18px; display: flex; flex-direction: column; flex-shrink: 0; }
+.sidebar { width: 250px; background: var(--navy); color: #d7dfeb; padding: 27px 16px 18px; display: flex; flex-direction: column; flex-shrink: 0; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
 .brand { display: flex; align-items: center; gap: 10px; padding: 0 12px; color: white; text-decoration: none; font: 800 21px "Manrope", sans-serif; letter-spacing: -.8px; }
 .brand-mark { width: 30px; height: 30px; display: grid; place-items: center; background: #5278ff; border-radius: 9px; color: #fff; font: 800 20px "Manrope", sans-serif; }
 .brand-period { color: #819afa; }
