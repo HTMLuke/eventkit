@@ -110,7 +110,7 @@ async function renderCaseDetail() {
         </div>
         <div class="case-picker-controls">
           ${isMaxedOut
-            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Added</button>`
+            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Unavailable</button>`
             : `<input type="number" min="1" max="${maxAdd}" value="1" data-qty-for="${escapeHTML(m.id)}" style="width:64px;padding:4px 6px">
                <button type="button" class="button button-primary button-small" data-action="quick-add-case-material" data-id="${escapeHTML(m.id)}">Add</button>`
           }

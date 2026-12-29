@@ -19,6 +19,10 @@ async function renderPage() {
     if (state.page === "sets") return state.selectedSet ? await renderSetDetail() : renderSets();
     if (state.page === "documents") return renderDocuments();
     if (state.page === "customers") return renderCustomers();
+    if (state.page === "staff") {
+      state.staff = await api("/api/staff");
+      return renderStaffPage();
+    }
     if (state.page === "settings") {
       if (state.currentUser?.role !== "admin") {
         state.page = "dashboard";
@@ -51,6 +55,7 @@ function headingButtons() {
   if (state.page === "events") return `<button class="button button-primary" data-action="add-event">＋ New event</button>`;
   if (state.page === "documents") return `${state.currentUser?.role === "admin" ? `<button class="button button-secondary" data-action="edit-document-texts">Settings</button>` : ""}<button class="button button-secondary" data-action="add-quote">＋ New quote</button><button class="button button-primary" data-action="add-invoice">＋ New invoice</button>`;
   if (state.page === "customers") return `<button class="button button-primary" data-action="add-customer">＋ New customer</button>`;
+  if (state.page === "staff") return `<button class="button button-primary" data-action="add-staff">＋ Add staff</button>`;
   if (state.page === "tags") return `<button class="button button-primary" data-action="add-tag">＋ Add tag</button>`;
   if (state.page === "settings") return `<button class="button button-primary" data-action="edit-settings">Edit settings</button>`;
   if (state.page === "import") return `<button class="button button-primary" data-action="import-data">Import data</button>`;
@@ -186,6 +191,15 @@ document.addEventListener("click", (event) => {
       break;
     case "edit-document-texts":
       openDocumentTextSettingsModal();
+      break;
+    case "add-staff":
+      openStaffModal();
+      break;
+    case "edit-staff":
+      openStaffModal(id);
+      break;
+    case "delete-staff":
+      deleteStaffMember(id);
       break;
     case "add-quote":
       openDocumentModal("quote");

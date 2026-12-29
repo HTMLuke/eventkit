@@ -78,8 +78,8 @@ type UserRepository interface {
 	GetAuthUserByUsername(context.Context, string) (domain.User, string, error)
 	GetAuthUserByID(context.Context, string) (domain.User, string, error)
 	ListUsers(context.Context) ([]domain.User, error)
-	CreateUser(context.Context, string, string, string) (domain.User, error)
-	UpdateUser(context.Context, string, string, string, string) (domain.User, error)
+	CreateUser(ctx context.Context, username, passwordHash, role, firstName, lastName string) (domain.User, error)
+	UpdateUser(ctx context.Context, id, username, passwordHash, role, firstName, lastName string) (domain.User, error)
 	ChangePassword(context.Context, string, string, string) error
 	SetPendingTOTP(context.Context, string, []byte) error
 	GetTOTPSecret(context.Context, string) ([]byte, error)
@@ -118,6 +118,17 @@ type SettingsRepository interface {
 	SaveWorkspaceSettings(context.Context, domain.WorkspaceSettings) (domain.WorkspaceSettings, error)
 }
 
+type StaffRepository interface {
+	ListStaff(context.Context) ([]domain.StaffMember, error)
+	CreateStaff(context.Context, domain.StaffMember) (domain.StaffMember, error)
+	UpdateStaff(context.Context, string, domain.StaffMember) (domain.StaffMember, error)
+	DeleteStaff(context.Context, string) error
+	ListEventStaff(context.Context, string) ([]domain.EventStaffAssignment, error)
+	ListStaffAvailability(context.Context, string) ([]domain.StaffAvailability, error)
+	AddEventStaff(context.Context, string, string) (domain.EventStaffAssignment, error)
+	RemoveEventStaff(context.Context, string, string) error
+}
+
 type Store interface {
 	MaterialRepository
 	TagRepository
@@ -130,4 +141,5 @@ type Store interface {
 	UserRepository
 	CustomerRepository
 	SettingsRepository
+	StaffRepository
 }

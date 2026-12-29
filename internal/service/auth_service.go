@@ -60,8 +60,8 @@ type AuthService interface {
 	Logout(context.Context, string) error
 	ChangeOwnPassword(context.Context, string, string, string, string) error
 	Users(context.Context) ([]domain.User, error)
-	CreateUser(context.Context, string, string, string) (domain.User, error)
-	UpdateUser(context.Context, string, string, string, string) (domain.User, error)
+	CreateUser(ctx context.Context, username, password, role, firstName, lastName string) (domain.User, error)
+	UpdateUser(ctx context.Context, id, username, password, role, firstName, lastName string) (domain.User, error)
 	BeginTOTPEnrollment(context.Context, string, string) (TOTPEnrollment, error)
 	VerifyTOTP(context.Context, string, string, string) error
 	BeginPasskeyRegistration(context.Context, string, string) (*protocol.CredentialCreation, error)
@@ -258,7 +258,7 @@ func (s *authService) Users(ctx context.Context) ([]domain.User, error) {
 	return s.repository.ListUsers(ctx)
 }
 
-func (s *authService) CreateUser(ctx context.Context, username, password, role string) (domain.User, error) {
+func (s *authService) CreateUser(ctx context.Context, username, password, role, firstName, lastName string) (domain.User, error) {
 	if !validUserRole(role) {
 		return domain.User{}, domain.ErrInvalidInput
 	}
@@ -273,10 +273,10 @@ func (s *authService) CreateUser(ctx context.Context, username, password, role s
 	if err != nil {
 		return domain.User{}, err
 	}
-	return s.repository.CreateUser(ctx, username, passwordHash, role)
+	return s.repository.CreateUser(ctx, username, passwordHash, role, strings.TrimSpace(firstName), strings.TrimSpace(lastName))
 }
 
-func (s *authService) UpdateUser(ctx context.Context, id, username, password, role string) (domain.User, error) {
+func (s *authService) UpdateUser(ctx context.Context, id, username, password, role, firstName, lastName string) (domain.User, error) {
 	if !userIDPattern.MatchString(id) {
 		return domain.User{}, domain.ErrInvalidInput
 	}
@@ -297,7 +297,7 @@ func (s *authService) UpdateUser(ctx context.Context, id, username, password, ro
 			return domain.User{}, err
 		}
 	}
-	return s.repository.UpdateUser(ctx, id, username, passwordHash, role)
+	return s.repository.UpdateUser(ctx, id, username, passwordHash, role, strings.TrimSpace(firstName), strings.TrimSpace(lastName))
 }
 
 func validUserRole(role string) bool {

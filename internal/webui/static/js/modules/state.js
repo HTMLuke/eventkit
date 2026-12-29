@@ -24,6 +24,7 @@ const state = {
   customers: [],
   selectedCustomer: null,
   customerFilter: "",
+  staff: [],
 };
 
 const titles = {
@@ -34,6 +35,7 @@ const titles = {
   events: ["Events & packing", "Plan upcoming jobs and build the packing lists."],
   documents: ["Quotes & invoices", "Create customer documents and export UBL XML."],
   customers: ["Customers", "Manage your customer database and their billing addresses."],
+  staff: ["Staff", "Manage internal users and external crew without an account."],
   users: ["Users and access", "Manage user accounts and their workspace access."],
   tags: ["Tags", "Organize materials and cases with shared tags."],
   settings: ["Workspace settings", "Organization details and EN 16931 billing defaults."],
@@ -42,6 +44,18 @@ const titles = {
 
 const $ = (selector) => document.querySelector(selector);
 const { escapeHTML, setCSRFToken } = window.Eventkit;
+
+const formatDate = (iso) => {
+  if (!iso || !/^\d{4}-\d{2}-\d{2}/.test(iso)) return iso || "";
+  const [y, m, d] = iso.slice(0, 10).split("-");
+  const fmt = state.settings?.billing?.date_format || "dd/mm/yyyy";
+  if (fmt === "dd.mm.yyyy") return `${d}.${m}.${y}`;
+  if (fmt === "mm/dd/yyyy") return `${m}/${d}/${y}`;
+  if (fmt === "yyyy-mm-dd") return `${y}-${m}-${d}`;
+  return `${d}/${m}/${y}`;
+};
+
+const formatTime = (hhmm) => hhmm || "";
 
 const money = (cents, currency = "EUR") => new Intl.NumberFormat(undefined, {
   style: "currency", currency, maximumFractionDigits: 2

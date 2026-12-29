@@ -78,7 +78,7 @@ func TestUserRoleAssignmentAndValidation(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	created, err := auth.CreateUser(context.Background(), "new.admin", "a-strong-password", domain.RoleAdmin)
+	created, err := auth.CreateUser(context.Background(), "new.admin", "a-strong-password", domain.RoleAdmin, "Ada", "Lovelace")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestUserRoleAssignmentAndValidation(t *testing.T) {
 		t.Fatalf("created role = %q, want %q", created.Role, domain.RoleAdmin)
 	}
 
-	updated, err := auth.UpdateUser(context.Background(), created.ID, "new.admin", "", domain.RoleUser)
+	updated, err := auth.UpdateUser(context.Background(), created.ID, "new.admin", "", domain.RoleUser, "Ada", "Lovelace")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,10 +94,10 @@ func TestUserRoleAssignmentAndValidation(t *testing.T) {
 		t.Fatalf("updated role = %q, want %q", updated.Role, domain.RoleUser)
 	}
 
-	if _, err := auth.CreateUser(context.Background(), "invalid.role", "a-strong-password", "owner"); !errors.Is(err, domain.ErrInvalidInput) {
+	if _, err := auth.CreateUser(context.Background(), "invalid.role", "a-strong-password", "owner", "", ""); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("invalid role create error = %v, want invalid input", err)
 	}
-	if _, err := auth.UpdateUser(context.Background(), created.ID, "new.admin", "", "owner"); !errors.Is(err, domain.ErrInvalidInput) {
+	if _, err := auth.UpdateUser(context.Background(), created.ID, "new.admin", "", "owner", "", ""); !errors.Is(err, domain.ErrInvalidInput) {
 		t.Fatalf("invalid role update error = %v, want invalid input", err)
 	}
 }
@@ -567,14 +567,14 @@ func (s *authRepoStub) ListUsers(context.Context) ([]domain.User, error) {
 	return nil, nil
 }
 
-func (s *authRepoStub) CreateUser(_ context.Context, username, hash, role string) (domain.User, error) {
-	user := domain.User{ID: "123e4567-e89b-12d3-a456-426614174001", Username: username, Role: role}
+func (s *authRepoStub) CreateUser(_ context.Context, username, hash, role, firstName, lastName string) (domain.User, error) {
+	user := domain.User{ID: "123e4567-e89b-12d3-a456-426614174001", Username: username, Role: role, FirstName: firstName, LastName: lastName}
 	s.users[username], s.hashes[user.ID] = user, hash
 	return user, nil
 }
 
-func (s *authRepoStub) UpdateUser(_ context.Context, id, username, hash, role string) (domain.User, error) {
-	return domain.User{ID: id, Username: username, Role: role}, nil
+func (s *authRepoStub) UpdateUser(_ context.Context, id, username, hash, role, firstName, lastName string) (domain.User, error) {
+	return domain.User{ID: id, Username: username, Role: role, FirstName: firstName, LastName: lastName}, nil
 }
 
 func (s *authRepoStub) ChangePassword(_ context.Context, userID, hash, keepTokenHash string) error {

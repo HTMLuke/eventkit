@@ -99,6 +99,7 @@ func run(logger *slog.Logger) error {
 		httpapi.NewCustomerController(service.NewCustomerService(store), logger),
 		httpapi.NewSetController(service.NewSetService(store), logger),
 		httpapi.NewSettingsController(settingsService, logger),
+		httpapi.NewStaffController(service.NewStaffService(store), logger),
 	)
 	server := &http.Server{
 		Addr:              env("HTTP_ADDR", ":8080"),

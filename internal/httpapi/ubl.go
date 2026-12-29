@@ -189,14 +189,19 @@ func writeTaxTotal(b *strings.Builder, doc domain.Document, company SellerConfig
 	amount(b, "cbc:TaxAmount", doc.TaxCents, doc.Currency)
 	for _, rate := range rates {
 		group := groups[rate]
+		catID := taxCategoryFor(rate, company.ZeroTaxCategory)
 		fmt.Fprintf(b, "<cac:TaxSubtotal>")
 		amount(b, "cbc:TaxableAmount", group.net, doc.Currency)
 		amount(b, "cbc:TaxAmount", group.tax, doc.Currency)
 		fmt.Fprintf(b, "<cac:TaxCategory>")
-		tag(b, "cbc:ID", taxCategoryFor(rate, company.ZeroTaxCategory))
+		tag(b, "cbc:ID", catID)
 		fmt.Fprintf(b, "<cbc:Percent>%s</cbc:Percent>", percent(rate))
-		if rate == 0 && company.TaxExemptionReason != "" {
-			tag(b, "cbc:TaxExemptionReason", company.TaxExemptionReason)
+		if rate == 0 && catID == "E" {
+			reason := strings.TrimSpace(company.TaxExemptionReason)
+			if reason == "" {
+				reason = "Exempt from VAT"
+			}
+			tag(b, "cbc:TaxExemptionReason", reason)
 		}
 		fmt.Fprintf(b, "<cac:TaxScheme>")
 		tag(b, "cbc:ID", "VAT")
