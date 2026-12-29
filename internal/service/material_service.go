@@ -11,6 +11,7 @@ import (
 type MaterialService interface {
 	Materials(context.Context) ([]domain.Material, error)
 	CreateMaterial(context.Context, domain.Material) (domain.Material, error)
+	CreateMaterialsBulk(context.Context, []domain.Material) ([]domain.Material, error)
 	UpdateMaterial(context.Context, string, domain.Material) (domain.Material, error)
 	DeleteMaterial(context.Context, string) error
 	MaterialPicture(context.Context, string) ([]byte, string, error)
@@ -38,6 +39,21 @@ func (s *materialService) CreateMaterial(ctx context.Context, material domain.Ma
 	return s.repository.CreateMaterial(ctx, material)
 }
 
+func (s *materialService) CreateMaterialsBulk(ctx context.Context, items []domain.Material) ([]domain.Material, error) {
+	if len(items) == 0 {
+		return nil, domain.ErrInvalidInput
+	}
+	normalized := make([]domain.Material, len(items))
+	for i, item := range items {
+		m, err := normalizeMaterial(item)
+		if err != nil {
+			return nil, err
+		}
+		normalized[i] = m
+	}
+	return s.repository.CreateMaterialsBulk(ctx, normalized)
+}
+
 func (s *materialService) UpdateMaterial(ctx context.Context, id string, material domain.Material) (domain.Material, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
@@ -55,7 +71,7 @@ func normalizeMaterial(material domain.Material) (domain.Material, error) {
 	material.Name = strings.TrimSpace(material.Name)
 	material.Category = strings.TrimSpace(material.Category)
 	material.TagID = strings.TrimSpace(material.TagID)
-	if material.SKU == "" || material.Name == "" || material.TotalQuantity < 0 || material.DailyRateCents < 0 || material.WeightGrams < 0 {
+	if material.Name == "" || material.TotalQuantity < 0 || material.DailyRateCents < 0 || material.WeightGrams < 0 {
 		return domain.Material{}, domain.ErrInvalidInput
 	}
 	return material, nil

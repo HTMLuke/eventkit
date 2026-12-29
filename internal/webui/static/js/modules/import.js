@@ -1,5 +1,3 @@
-// Import module: XLS/XLSX/CSV modal upload, column mapping, name-based duplicate merge & API import
-// Expects local vendor bundle at /js/vendor/xlsx.full.min.js (loaded before this file).
 
 const importState = {
   workbook: null,
@@ -310,6 +308,10 @@ function openDuplicateMergeModal(scan, onDone) {
   const finish = (shouldMerge) => {
     importState.mergeDuplicates = shouldMerge;
     closeModal();
+    toast(shouldMerge
+      ? "Duplicate material names will be merged and counted"
+      : "Duplicate material names will be kept separate"
+    );
     if (typeof onDone === "function") onDone(shouldMerge);
   };
   if (sepBtn) sepBtn.addEventListener("click", () => finish(false), { once: true });
@@ -384,12 +386,16 @@ function renderImportModalContent() {
 
   const duplicateBanner = scan.groups.length
     ? `
-      <div class="conflict-warning" style="margin-top:12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
-        <span>
-          <strong>Heads up:</strong> ${scan.groups.length} material name group(s) appear multiple times
-          (${scan.totalDuplicateRows} extra row(s)). SKU is not used for grouping. ${statusText}
-        </span>
-        <button type="button" class="button button-secondary button-small" data-open-dup-modal>Choose merge mode</button>
+      <div style="margin-top:12px;padding:12px 14px;border-radius:10px;border:1.5px solid ${importState.mergeDuplicates ? "#2563eb" : "#d97706"};background:${importState.mergeDuplicates ? "#eff6ff" : "#fffbeb"};display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">
+        <div style="min-width:0;flex:1">
+          <div style="font-size:13px;font-weight:700;color:${importState.mergeDuplicates ? "#1e40af" : "#92400e"};margin-bottom:2px">
+            ${importState.mergeDuplicates ? "Merge mode active: same names will be combined" : "Keep separate mode active"}
+          </div>
+          <div style="font-size:12px;color:#334155">
+            ${scan.groups.length} material name group(s) appear multiple times (${scan.totalDuplicateRows} extra row(s)). SKU is not used for grouping.
+          </div>
+        </div>
+        <button type="button" class="button button-secondary button-small" data-open-dup-modal>Change mode</button>
       </div>
     `
     : "";
@@ -412,7 +418,7 @@ function renderImportModalContent() {
         <div class="panel-title" style="margin-bottom:8px">Column mapping</div>
         <div class="form-grid">
           ${mappingSelect("name", "Material name", true)}
-          ${mappingSelect("sku", "SKU", true)}
+          ${mappingSelect("sku", "SKU", false)}
           ${mappingSelect("tag", "Tag")}
           ${mappingSelect("total_quantity", "Total quantity")}
           ${mappingSelect("daily_rate", "Daily rate (€)")}
@@ -564,43 +570,54 @@ async function executeImport() {
     let createdMaterials = 0;
     let skippedMaterials = 0;
 
+    // 1. Create all missing tags in one bulk request
+    if (importState.createMissingTags && tagCol) {
+      const missingTags = [];
+      const seenMissing = new Set();
+      for (const { row } of effectiveEntries) {
+        const rawTag = cleanText(row[tagCol]);
+        if (!rawTag) continue;
+        const key = normalizeKey(rawTag);
+        if (!tagMap.has(key) && !seenMissing.has(key)) {
+          seenMissing.add(key);
+          missingTags.push(rawTag);
+        }
+      }
+      if (missingTags.length > 0) {
+        try {
+          const res = await api("/api/tags/bulk", {
+            method: "POST",
+            body: JSON.stringify({ names: missingTags })
+          });
+          for (const t of res.tags || []) {
+            tagMap.set(normalizeKey(t.name), t.id);
+          }
+          createdTags = res.count || (res.tags || []).length;
+        } catch (err) {
+          importState.progress.errors.push(`Bulk tag creation failed: ${err.message}`);
+        }
+      }
+    }
+
+    const itemsToCreate = [];
     for (let i = 0; i < effectiveEntries.length; i++) {
       const { row, quantityOverride } = effectiveEntries[i];
       const name = cleanText(row[nameCol]);
-      const sku = cleanText(row[skuCol]);
+      const sku = skuCol ? cleanText(row[skuCol]) : "";
       const rawTag = tagCol ? cleanText(row[tagCol]) : "";
 
-      if (!name || !sku) {
-        importState.progress.errors.push(`Row ${i + 2}: Missing name or SKU.`);
+      if (!name) {
+        importState.progress.errors.push(`Row ${i + 2}: Missing name.`);
         continue;
       }
 
-      const skuKey = normalizeKey(sku);
-      if (importState.skipDuplicatesBySku && existingSkus.has(skuKey)) {
+      const skuKey = sku ? normalizeKey(sku) : "";
+      if (skuKey && importState.skipDuplicatesBySku && existingSkus.has(skuKey)) {
         skippedMaterials++;
         continue;
       }
 
-      let tagId = "";
-      if (rawTag) {
-        const key = normalizeKey(rawTag);
-        if (tagMap.has(key)) {
-          tagId = tagMap.get(key);
-        } else if (importState.createMissingTags) {
-          try {
-            const createdTag = await api("/api/tags", {
-              method: "POST",
-              body: JSON.stringify({ name: rawTag })
-            });
-            tagId = createdTag.id;
-            tagMap.set(key, tagId);
-            createdTags++;
-          } catch (err) {
-            importState.progress.errors.push(`Row ${i + 2} (Tag "${rawTag}"): ${err.message}`);
-          }
-        }
-      }
-
+      const tagId = rawTag ? (tagMap.get(normalizeKey(rawTag)) || "") : "";
       const totalQuantity =
         quantityOverride !== null
           ? Math.max(0, Math.round(quantityOverride))
@@ -614,26 +631,30 @@ async function executeImport() {
           ? Math.round(rawWeight)
           : Math.round(rawWeight * 1000);
 
-      try {
-        await api("/api/materials", {
-          method: "POST",
-          body: JSON.stringify({
-            name,
-            sku,
-            tag_id: tagId,
-            total_quantity: totalQuantity,
-            daily_rate_cents: dailyRateCents,
-            weight_grams: weightGrams
-          })
-        });
-        existingSkus.add(skuKey);
-        createdMaterials++;
-      } catch (err) {
-        importState.progress.errors.push(`Row ${i + 2} ("${name}"): ${err.message}`);
-      }
-
-      importState.progress.done = i + 1;
+      itemsToCreate.push({
+        name,
+        sku,
+        tag_id: tagId,
+        total_quantity: totalQuantity,
+        daily_rate_cents: dailyRateCents,
+        weight_grams: weightGrams
+      });
+      if (skuKey) existingSkus.add(skuKey);
     }
+
+    // 3. Create all materials in one bulk request
+    if (itemsToCreate.length > 0) {
+      try {
+        const res = await api("/api/materials/bulk", {
+          method: "POST",
+          body: JSON.stringify({ items: itemsToCreate })
+        });
+        createdMaterials = res.count || (res.created || []).length;
+      } catch (err) {
+        importState.progress.errors.push(`Bulk material import failed: ${err.message}`);
+      }
+    }
+    importState.progress.done = effectiveEntries.length;
 
     await renderPage();
 
@@ -666,9 +687,9 @@ async function runImportFromModal(event) {
     return;
   }
 
-  const { name: nameCol, sku: skuCol } = importState.mapping;
-  if (!nameCol || !skuCol) {
-    toast("Please map both Material name and SKU columns.", true);
+  const { name: nameCol} = importState.mapping;
+  if (!nameCol) {
+    toast("Please map the Material name column.", true);
     return;
   }
 

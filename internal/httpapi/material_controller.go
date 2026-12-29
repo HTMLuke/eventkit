@@ -21,6 +21,7 @@ func NewMaterialController(app service.MaterialService, logger *slog.Logger) *Ma
 func (c *MaterialController) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/materials", c.list)
 	mux.HandleFunc("POST /api/materials", c.create)
+	mux.HandleFunc("POST /api/materials/bulk", c.createBulk)
 	mux.HandleFunc("PUT /api/materials/{id}", c.update)
 	mux.HandleFunc("DELETE /api/materials/{id}", c.remove)
 	mux.HandleFunc("GET /api/materials/{id}/picture", c.getPicture)
@@ -40,6 +41,24 @@ func (c *MaterialController) create(w http.ResponseWriter, r *http.Request) {
 	}
 	result, err := c.service.CreateMaterial(r.Context(), input)
 	respond(c.logger, w, result, err, http.StatusCreated)
+}
+
+func (c *MaterialController) createBulk(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		Items []domain.Material `json:"items"`
+	}
+	if !decodeBody(w, r, &input) {
+		return
+	}
+	created, err := c.service.CreateMaterialsBulk(r.Context(), input.Items)
+	if err != nil {
+		respond(c.logger, w, nil, err, http.StatusOK)
+		return
+	}
+	respond(c.logger, w, map[string]any{
+		"created": created,
+		"count":   len(created),
+	}, nil, http.StatusCreated)
 }
 
 func (c *MaterialController) update(w http.ResponseWriter, r *http.Request) {

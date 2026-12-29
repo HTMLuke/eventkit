@@ -10,6 +10,7 @@ import (
 type MaterialRepository interface {
 	ListMaterials(context.Context) ([]domain.Material, error)
 	CreateMaterial(context.Context, domain.Material) (domain.Material, error)
+	CreateMaterialsBulk(context.Context, []domain.Material) ([]domain.Material, error)
 	UpdateMaterial(context.Context, string, domain.Material) (domain.Material, error)
 	DeleteMaterial(context.Context, string) error
 	GetMaterialPicture(context.Context, string) ([]byte, string, error)
@@ -20,6 +21,7 @@ type MaterialRepository interface {
 type TagRepository interface {
 	ListTags(context.Context) ([]domain.Tag, error)
 	CreateTag(context.Context, string) (domain.Tag, error)
+	CreateTagsBulk(context.Context, []string) ([]domain.Tag, error)
 	DeleteTag(context.Context, string) error
 }
 
