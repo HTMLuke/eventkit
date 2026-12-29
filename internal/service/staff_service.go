@@ -14,6 +14,7 @@ type StaffService interface {
 	Update(context.Context, string, domain.StaffMember) (domain.StaffMember, error)
 	Delete(context.Context, string) error
 	ListEventStaff(context.Context, string) ([]domain.EventStaffAssignment, error)
+	ListStaffAvailability(context.Context, string) ([]domain.StaffAvailability, error)
 	AddEventStaff(context.Context, string, string) (domain.EventStaffAssignment, error)
 	RemoveEventStaff(context.Context, string, string) error
 }
@@ -64,6 +65,14 @@ func (s *staffService) ListEventStaff(ctx context.Context, eventID string) ([]do
 		return nil, domain.ErrInvalidInput
 	}
 	return s.repository.ListEventStaff(ctx, eventID)
+}
+
+func (s *staffService) ListStaffAvailability(ctx context.Context, eventID string) ([]domain.StaffAvailability, error) {
+	eventID = strings.TrimSpace(eventID)
+	if eventID == "" {
+		return nil, domain.ErrInvalidInput
+	}
+	return s.repository.ListStaffAvailability(ctx, eventID)
 }
 
 func (s *staffService) AddEventStaff(ctx context.Context, eventID, staffID string) (domain.EventStaffAssignment, error) {

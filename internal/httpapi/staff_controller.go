@@ -23,6 +23,7 @@ func (c *StaffController) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/staff/{id}", c.update)
 	mux.HandleFunc("DELETE /api/staff/{id}", c.remove)
 	mux.HandleFunc("GET /api/events/{id}/staff", c.listEventStaff)
+	mux.HandleFunc("GET /api/events/{id}/staff-availability", c.staffAvailability)
 	mux.HandleFunc("POST /api/events/{id}/staff", c.addEventStaff)
 	mux.HandleFunc("DELETE /api/events/{id}/staff/{staffID}", c.removeEventStaff)
 }
@@ -60,6 +61,11 @@ func (c *StaffController) remove(w http.ResponseWriter, r *http.Request) {
 
 func (c *StaffController) listEventStaff(w http.ResponseWriter, r *http.Request) {
 	result, err := c.service.ListEventStaff(r.Context(), r.PathValue("id"))
+	respond(c.logger, w, result, err, http.StatusOK)
+}
+
+func (c *StaffController) staffAvailability(w http.ResponseWriter, r *http.Request) {
+	result, err := c.service.ListStaffAvailability(r.Context(), r.PathValue("id"))
 	respond(c.logger, w, result, err, http.StatusOK)
 }
 

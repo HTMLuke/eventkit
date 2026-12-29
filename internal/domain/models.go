@@ -325,6 +325,17 @@ type EventStaffAssignment struct {
 	HourlyRateCents int64  `json:"hourly_rate_cents"`
 }
 
+type StaffAvailability struct {
+	ID                string `json:"id"`
+	FirstName         string `json:"first_name"`
+	LastName          string `json:"last_name"`
+	Username          string `json:"username,omitempty"`
+	Role              string `json:"role"`
+	HourlyRateCents   int64  `json:"hourly_rate_cents"`
+	Available         bool   `json:"available"`
+	ConflictEventName string `json:"conflict_event_name,omitempty"`
+}
+
 func CalculateTaxCents(netCents int64, rateBPS int) int64 {
 	return (netCents/10000)*int64(rateBPS) + ((netCents%10000)*int64(rateBPS)+5000)/10000
 }

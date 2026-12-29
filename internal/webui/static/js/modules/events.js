@@ -189,7 +189,7 @@ async function renderPackingList() {
     api(`/api/events/${event.id}/sets`),
     api(`/api/events/${event.id}/cases`),
     api(`/api/events/${event.id}/staff`).catch(() => []),
-    api(`/api/staff`).catch(() => [])
+    api(`/api/events/${event.id}/staff-availability`).catch(() => [])
   ]);
 
   const setItemsList = (eventSets && eventSets.length)
@@ -422,6 +422,7 @@ async function renderPackingList() {
       ? (allStaff || []).filter((s) => {
           const isAdded = assignedStaffIDs.has(String(s.id));
           if (isAdded && !hasQuery) return false;
+          if (s.available === false && !hasQuery) return false;
           const name = [s.first_name, s.last_name].filter(Boolean).join(" ").trim() || s.username || "";
           return !hasQuery || `${name} ${s.role || ""} ${s.username || ""}`.toLowerCase().includes(query);
         })
@@ -438,11 +439,11 @@ async function renderPackingList() {
       return `<div class="case-picker-row"${isAdded ? ` style="opacity:0.65"` : ""}>
         <div style="min-width:0;flex:1">
           <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(s.name)}</div>
-          <div style="font-size:12px;display:flex;gap:6px;align-items:center"><span class="badge">Set</span><span class="muted">${s.item_count != null ? `${s.item_count} item${s.item_count === 1 ? "" : "s"}` : "Bundle"}</span>${isAdded ? `<span class="badge">Added</span>` : ""}</div>
+          <div style="font-size:12px;display:flex;gap:6px;align-items:center"><span class="badge">Set</span><span class="muted">${s.item_count != null ? `${s.item_count} item${s.item_count === 1 ? "" : "s"}` : "Bundle"}</span>${isAdded ? `<span class="badge">Unavailable</span>` : ""}</div>
         </div>
         <div class="case-picker-controls">
           ${isAdded
-            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Added</button>`
+            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Unavailable</button>`
             : `<button type="button" class="button button-primary button-small" data-action="add-event-set" data-id="${escapeHTML(s.id)}">Add</button>`
           }
         </div>
@@ -454,11 +455,11 @@ async function renderPackingList() {
       return `<div class="case-picker-row"${isAdded ? ` style="opacity:0.65"` : ""}>
         <div style="min-width:0;flex:1;cursor:pointer" data-action="goto-case" data-case-id="${escapeHTML(c.id)}" data-case-preview="${escapeHTML(c.id)}">
           <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">Case #${escapeHTML(c.number)}${c.name ? ` · ${escapeHTML(c.name)}` : ""}</div>
-          <div style="font-size:12px;display:flex;gap:6px;align-items:center"><span class="badge">Case</span>${isAdded ? `<span class="badge">Added</span>` : ""}</div>
+          <div style="font-size:12px;display:flex;gap:6px;align-items:center"><span class="badge">Case</span>${isAdded ? `<span class="badge">Unavailable</span>` : ""}</div>
         </div>
         <div class="case-picker-controls">
           ${isAdded
-            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Added</button>`
+            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Unavailable</button>`
             : `<button type="button" class="button button-primary button-small" data-action="add-event-case" data-id="${escapeHTML(c.id)}">Add</button>`
           }
         </div>
@@ -473,11 +474,11 @@ async function renderPackingList() {
       return `<div class="case-picker-row"${isExhausted ? ` style="opacity:0.65"` : ""}>
         <div style="min-width:0;flex:1">
           <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(item.name)}</div>
-          <div style="font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="badge">Material</span><span class="muted">${escapeHTML(item.sku)} · ${remainingAvailable} available${escapeHTML(coveredNote)}</span>${isExhausted ? `<span class="badge">Added</span>` : ""}${caseBadgesFor(item.id)}</div>
+          <div style="font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="badge">Material</span><span class="muted">${escapeHTML(item.sku)} · ${remainingAvailable} available${escapeHTML(coveredNote)}</span>${isExhausted ? `<span class="badge">Unavailable</span>` : ""}${caseBadgesFor(item.id)}</div>
         </div>
         <div class="case-picker-controls">
           ${isExhausted
-            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Added</button>`
+            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Unavailable</button>`
             : `<input type="number" min="1" max="${remainingAvailable}" value="1" data-event-qty-for="${escapeHTML(item.id)}" style="width:64px;padding:4px 6px">
                <button type="button" class="button button-primary button-small" data-action="quick-add-packing-item" data-event-id="${escapeHTML(event.id)}" data-id="${escapeHTML(item.id)}">Add</button>`
           }
@@ -487,20 +488,28 @@ async function renderPackingList() {
 
     const staffRows = matchingStaff.map((s) => {
       const isAdded = assignedStaffIDs.has(String(s.id));
+      const isBooked = !isAdded && s.available === false;
       const name = [s.first_name, s.last_name].filter(Boolean).join(" ").trim() || s.username || "Unnamed";
-      return `<div class="case-picker-row"${isAdded ? ` style="opacity:0.65"` : ""}>
+      return `<div class="case-picker-row"${isAdded || isBooked ? ` style="opacity:0.55"` : ""}>
         <div style="min-width:0;flex:1">
           <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(name)}</div>
           <div style="font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap">
             <span class="badge">Staff</span>
             <span class="muted">${escapeHTML(s.role || "Crew")} · ${money(s.hourly_rate_cents || 0)}/h</span>
-            ${isAdded ? `<span class="badge">Added</span>` : ""}
+            ${isAdded
+              ? `<span class="badge">Unavailable</span>`
+              : isBooked
+                ? `<span class="availability"><i class="stock-dot low"></i>Booked: ${escapeHTML(s.conflict_event_name || "another event")}</span>`
+                : `<span class="availability"><i class="stock-dot"></i>Available</span>`
+            }
           </div>
         </div>
         <div class="case-picker-controls">
           ${isAdded
-            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Added</button>`
-            : `<button type="button" class="button button-primary button-small event-staff-add-btn" data-staff-id="${escapeHTML(s.id)}">Add</button>`
+            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Unavailable</button>`
+            : isBooked
+              ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Unavailable</button>`
+              : `<button type="button" class="button button-primary button-small event-staff-add-btn" data-staff-id="${escapeHTML(s.id)}">Add</button>`
           }
         </div>
       </div>`;

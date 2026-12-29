@@ -646,6 +646,23 @@ func (s *Store) DeleteEvent(ctx context.Context, id string) error {
 	return nil
 }
 
+func eventsTimeOverlapSQL(a, b string) string {
+	return fmt.Sprintf(`EXISTS (
+		SELECT 1
+		FROM generate_series(
+			GREATEST(%[1]s.starts_on, %[2]s.starts_on),
+			LEAST(%[1]s.ends_on, %[2]s.ends_on),
+			interval '1 day'
+		) AS ov_d(day)
+		LEFT JOIN event_schedule_days ov_a
+			ON ov_a.event_id = %[1]s.id AND ov_a.day_date = ov_d.day::date
+		LEFT JOIN event_schedule_days ov_b
+			ON ov_b.event_id = %[2]s.id AND ov_b.day_date = ov_d.day::date
+		WHERE COALESCE(ov_a.start_time, '00:00') < COALESCE(ov_b.end_time, '23:59')
+		  AND COALESCE(ov_b.start_time, '00:00') < COALESCE(ov_a.end_time, '23:59')
+	)`, a, b)
+}
+
 func (s *Store) ListAvailability(ctx context.Context, eventID string) ([]domain.Material, error) {
 	rows, err := s.db.Query(ctx, eventMaterialRequirementsCTE+`
 		SELECT m.id::text, m.sku, m.name, m.category, COALESCE(t.id::text, ''), COALESCE(t.name, ''),
@@ -661,6 +678,7 @@ func (s *Store) ListAvailability(ctx context.Context, eventID string) ([]domain.
 			AND reserved.ends_on >= CURRENT_DATE
 			AND reserved.starts_on <= target.ends_on
 			AND reserved.ends_on >= target.starts_on
+			AND ` + eventsTimeOverlapSQL("reserved", "target") + `
 		GROUP BY m.id, t.id, t.name
 		ORDER BY m.name`, eventID)
 	if err != nil {
@@ -722,6 +740,7 @@ func (s *Store) ListPackingLines(ctx context.Context, eventID string) ([]domain.
 		             AND other_event.ends_on >= CURRENT_DATE
 		             AND other_event.starts_on <= target.ends_on
 		             AND other_event.ends_on >= target.starts_on
+		             AND ` + eventsTimeOverlapSQL("other_event", "target") + `
 		       ), 0))::int AS available
 		FROM events target
 		JOIN event_material_requirements current ON current.event_id = target.id
@@ -824,6 +843,7 @@ func (s *Store) eventMaterialStock(ctx context.Context, tx pgx.Tx, eventID, mate
 		             AND reserved.ends_on >= CURRENT_DATE
 		             AND reserved.starts_on <= e.ends_on
 		             AND reserved.ends_on >= e.starts_on
+		             AND ` + eventsTimeOverlapSQL("reserved", "e") + `
 		       ), 0))::int
 		FROM events e
 		JOIN materials m ON m.id = $2::uuid
@@ -848,7 +868,8 @@ func (s *Store) directBookingsForConflict(ctx context.Context, tx pgx.Tx, eventI
 		WHERE pl.material_id = $2::uuid
 		  AND e.id <> target.id
 		  AND e.status = 'confirmed' AND e.ends_on >= CURRENT_DATE
-		  AND e.starts_on <= target.ends_on AND e.ends_on >= target.starts_on`
+		  AND e.starts_on <= target.ends_on AND e.ends_on >= target.starts_on
+		  AND ` + eventsTimeOverlapSQL("e", "target")
 	args := []any{eventID, materialID}
 	if lineIDs != nil {
 		query += ` AND pl.id::text = ANY($3::text[])`
@@ -2870,8 +2891,51 @@ func (s *Store) ListEventStaff(ctx context.Context, eventID string) ([]domain.Ev
 }
 
 func (s *Store) AddEventStaff(ctx context.Context, eventID, staffID string) (domain.EventStaffAssignment, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.EventStaffAssignment{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var conflictExists bool
+	err = tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM events target
+			JOIN event_staff es ON es.staff_id = $2::uuid AND es.event_id <> target.id
+			JOIN events other ON other.id = es.event_id AND other.status = 'confirmed'
+			WHERE target.id = $1::uuid
+			  AND other.starts_on <= target.ends_on
+			  AND other.ends_on >= target.starts_on
+			  AND EXISTS (
+				SELECT 1
+				FROM generate_series(
+					GREATEST(target.starts_on, other.starts_on),
+					LEAST(target.ends_on, other.ends_on),
+					interval '1 day'
+				) AS d(day)
+				LEFT JOIN event_schedule_days ts
+					ON ts.event_id = target.id AND ts.day_date = d.day::date
+				LEFT JOIN event_schedule_days os
+					ON os.event_id = other.id AND os.day_date = d.day::date
+				WHERE COALESCE(ts.start_time, '00:00') < COALESCE(os.end_time, '23:59')
+				  AND COALESCE(os.start_time, '00:00') < COALESCE(ts.end_time, '23:59')
+			  )
+		)
+	`, eventID, staffID).Scan(&conflictExists)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && (pgErr.Code == "22P02" || pgErr.Code == "23503") {
+			return domain.EventStaffAssignment{}, domain.ErrInvalidInput
+		}
+		return domain.EventStaffAssignment{}, err
+	}
+	if conflictExists {
+		return domain.EventStaffAssignment{}, domain.ErrAlreadyExists
+	}
+
 	var a domain.EventStaffAssignment
-	err := s.db.QueryRow(ctx, `
+	err = tx.QueryRow(ctx, `
 		INSERT INTO event_staff (event_id, staff_id)
 		VALUES ($1::uuid, $2::uuid)
 		ON CONFLICT (event_id, staff_id) DO UPDATE SET staff_id = EXCLUDED.staff_id
@@ -2884,12 +2948,15 @@ func (s *Store) AddEventStaff(ctx context.Context, eventID, staffID string) (dom
 		}
 		return domain.EventStaffAssignment{}, err
 	}
-	_ = s.db.QueryRow(ctx, `
+	_ = tx.QueryRow(ctx, `
 		SELECT st.first_name, st.last_name, COALESCE(u.username, ''), st.role, st.hourly_rate_cents
 		FROM staff st
 		LEFT JOIN users u ON u.id = st.user_id
 		WHERE st.id = $1::uuid
 	`, staffID).Scan(&a.FirstName, &a.LastName, &a.Username, &a.Role, &a.HourlyRateCents)
+	if err := tx.Commit(ctx); err != nil {
+		return domain.EventStaffAssignment{}, err
+	}
 	return a, nil
 }
 
@@ -2908,4 +2975,65 @@ func (s *Store) RemoveEventStaff(ctx context.Context, eventID, staffID string) e
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+func (s *Store) ListStaffAvailability(ctx context.Context, eventID string) ([]domain.StaffAvailability, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT
+			st.id::text,
+			st.first_name,
+			st.last_name,
+			COALESCE(u.username, ''),
+			st.role,
+			st.hourly_rate_cents,
+			COALESCE(conflict.name, '') AS conflict_event_name
+		FROM staff st
+		LEFT JOIN users u ON u.id = st.user_id
+		LEFT JOIN LATERAL (
+			SELECT other.name
+			FROM events target
+			JOIN event_staff es ON es.staff_id = st.id AND es.event_id <> target.id
+			JOIN events other ON other.id = es.event_id AND other.status = 'confirmed'
+			WHERE target.id = $1::uuid
+			  AND other.starts_on <= target.ends_on
+			  AND other.ends_on >= target.starts_on
+			  AND EXISTS (
+				SELECT 1
+				FROM generate_series(
+					GREATEST(target.starts_on, other.starts_on),
+					LEAST(target.ends_on, other.ends_on),
+					interval '1 day'
+				) AS d(day)
+				LEFT JOIN event_schedule_days ts
+					ON ts.event_id = target.id AND ts.day_date = d.day::date
+				LEFT JOIN event_schedule_days os
+					ON os.event_id = other.id AND os.day_date = d.day::date
+				WHERE COALESCE(ts.start_time, '00:00') < COALESCE(os.end_time, '23:59')
+				  AND COALESCE(os.start_time, '00:00') < COALESCE(ts.end_time, '23:59')
+			  )
+			LIMIT 1
+		) conflict ON true
+		ORDER BY LOWER(st.last_name), LOWER(st.first_name), st.created_at
+	`, eventID)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return nil, domain.ErrInvalidInput
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.StaffAvailability, 0)
+	for rows.Next() {
+		var a domain.StaffAvailability
+		if err := rows.Scan(
+			&a.ID, &a.FirstName, &a.LastName, &a.Username,
+			&a.Role, &a.HourlyRateCents, &a.ConflictEventName,
+		); err != nil {
+			return nil, err
+		}
+		a.Available = a.ConflictEventName == ""
+		items = append(items, a)
+	}
+	return items, rows.Err()
 }
