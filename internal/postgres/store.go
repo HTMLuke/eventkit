@@ -3037,3 +3037,61 @@ func (s *Store) ListStaffAvailability(ctx context.Context, eventID string) ([]do
 	}
 	return items, rows.Err()
 }
+
+func (s *Store) CreateMaterialsBulk(ctx context.Context, items []domain.Material) ([]domain.Material, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	created := make([]domain.Material, 0, len(items))
+	for _, item := range items {
+		err := tx.QueryRow(ctx, `
+			INSERT INTO materials (sku, name, category, tag_id, total_quantity, daily_rate_cents, weight_grams)
+			VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7)
+			RETURNING id::text, created_at`,
+			item.SKU, item.Name, item.Category, item.TagID, item.TotalQuantity, item.DailyRateCents, item.WeightGrams,
+		).Scan(&item.ID, &item.CreatedAt)
+		if err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && pgErr.Code == "23505" {
+				return nil, domain.ErrAlreadyExists
+			}
+			return nil, fmt.Errorf("create material %q: %w", item.SKU, err)
+		}
+		item.AvailableNow = item.TotalQuantity
+		created = append(created, item)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return created, nil
+}
+
+func (s *Store) CreateTagsBulk(ctx context.Context, names []string) ([]domain.Tag, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback(ctx)
+
+	tags := make([]domain.Tag, 0, len(names))
+	for _, name := range names {
+		var t domain.Tag
+		err := tx.QueryRow(ctx, `
+			INSERT INTO tags (name)
+			VALUES ($1)
+			ON CONFLICT (name) DO UPDATE SET name = EXCLUDED.name
+			RETURNING id::text, name, created_at
+		`, name).Scan(&t.ID, &t.Name, &t.CreatedAt)
+		if err != nil {
+			return nil, fmt.Errorf("create tag %q: %w", name, err)
+		}
+		tags = append(tags, t)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return nil, err
+	}
+	return tags, nil
+}

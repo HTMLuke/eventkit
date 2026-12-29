@@ -38,7 +38,8 @@ const titles = {
   staff: ["Staff", "Manage internal users and external crew without an account."],
   users: ["Users and access", "Manage user accounts and their workspace access."],
   tags: ["Tags", "Organize materials and cases with shared tags."],
-  settings: ["Workspace settings", "Organization details and EN 16931 billing defaults."]
+  settings: ["Workspace settings", "Organization details and EN 16931 billing defaults."],
+  import: ["Import data", "Upload and map XLS/XLSX/CSV files to import materials, cases, events, and customers."]
 };
 
 const $ = (selector) => document.querySelector(selector);

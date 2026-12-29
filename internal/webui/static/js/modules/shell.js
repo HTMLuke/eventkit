@@ -106,6 +106,7 @@ function initializeWorkspace(user, csrfToken) {
   state.currentUser = user;
   setCSRFToken(csrfToken);
   $("#users-nav").hidden = user.role !== "admin";
+  $("#import-nav").hidden = user.role !== "admin";
   $("#org-settings-nav").hidden = user.role !== "admin";
   $("#profile-username").textContent = user.username;
   $("#profile-role").textContent = user.role === "admin" ? "Administrator" : "Normal user";

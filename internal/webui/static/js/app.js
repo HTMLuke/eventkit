@@ -30,6 +30,13 @@ async function renderPage() {
       }
       return await renderSettingsPage();
     }
+    if (state.page === "import") {
+      if (state.currentUser?.role !== "admin") {
+        state.page = "dashboard";
+        return await renderDashboard();
+      }
+      return await renderImportPage();
+    }
     if (state.page === "users") {
       state.users = await api("/api/users");
       return renderUsersPage();
@@ -51,6 +58,7 @@ function headingButtons() {
   if (state.page === "staff") return `<button class="button button-primary" data-action="add-staff">＋ Add staff</button>`;
   if (state.page === "tags") return `<button class="button button-primary" data-action="add-tag">＋ Add tag</button>`;
   if (state.page === "settings") return `<button class="button button-primary" data-action="edit-settings">Edit settings</button>`;
+  if (state.page === "import") return `<button class="button button-primary" data-action="import-data">Import data</button>`;
   return `<button class="button button-secondary" data-action="add-customer">＋ New customer</button><button class="button button-primary" data-action="add-event">＋ New event</button>`;
 }
 

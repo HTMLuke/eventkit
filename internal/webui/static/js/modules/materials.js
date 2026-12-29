@@ -86,7 +86,7 @@ function openMaterialModal(material = null) {
     isEdit ? "Update item details in your rental inventory." : "Add a new item to your rental inventory.",
     `<div class="form-grid">
     ${field("Material name", "name", "text", true, "e.g. LED par light", true, isEdit ? material.name : "")}
-    ${field("SKU", "sku", "text", true, "e.g. LGT-014", false, isEdit ? material.sku : "")}
+    ${field("SKU (optional)", "sku", "text", false, "e.g. LGT-014", false, isEdit ? material.sku : "")}
     <div class="field"><label for="tag_id">Tag</label><select id="tag_id" name="tag_id" class="form-control"><option value="">No tag</option>${state.tags.map((tag) => `<option value="${escapeHTML(tag.id)}"${isEdit && tag.id === material.tag_id ? " selected" : ""}>${escapeHTML(tag.name)}</option>`).join("")}</select></div>
     ${field("Total quantity", "total_quantity", "number", true, "", false, isEdit ? String(material.total_quantity) : "1")}
     ${field("Daily rate (€)", "daily_rate", "number", false, "", false, dailyRateValue)}
