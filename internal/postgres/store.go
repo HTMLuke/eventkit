@@ -604,7 +604,12 @@ func (s *Store) ListEvents(ctx context.Context) ([]domain.Event, error) {
 }
 
 func (s *Store) CreateEvent(ctx context.Context, event domain.Event) (domain.Event, error) {
-	err := s.db.QueryRow(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.Event{}, err
+	}
+	defer tx.Rollback(ctx)
+	err = tx.QueryRow(ctx, `
 		INSERT INTO events (name, customer_id, customer_name, location, starts_on, ends_on, status)
 		VALUES ($1, NULLIF($2, '')::uuid, $3, $4, $5, $6, $7)
 		RETURNING id::text, to_char(created_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`,
@@ -612,6 +617,20 @@ func (s *Store) CreateEvent(ctx context.Context, event domain.Event) (domain.Eve
 	).Scan(&event.ID, &event.CreatedAt)
 	if err != nil {
 		return domain.Event{}, fmt.Errorf("create event: %w", err)
+	}
+	for _, day := range event.Schedule {
+		if _, err := tx.Exec(ctx, `
+			INSERT INTO event_schedule_days (event_id, day_date, start_time, end_time)
+			VALUES ($1::uuid, $2::date, $3, $4)
+			ON CONFLICT (event_id, day_date) DO UPDATE SET
+				start_time = EXCLUDED.start_time,
+				end_time = EXCLUDED.end_time
+		`, event.ID, day.Date, day.StartTime, day.EndTime); err != nil {
+			return domain.Event{}, fmt.Errorf("save event schedule day: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Event{}, err
 	}
 	return event, nil
 }
@@ -625,6 +644,23 @@ func (s *Store) DeleteEvent(ctx context.Context, id string) error {
 		return domain.ErrNotFound
 	}
 	return nil
+}
+
+func eventsTimeOverlapSQL(a, b string) string {
+	return fmt.Sprintf(`EXISTS (
+		SELECT 1
+		FROM generate_series(
+			GREATEST(%[1]s.starts_on, %[2]s.starts_on),
+			LEAST(%[1]s.ends_on, %[2]s.ends_on),
+			interval '1 day'
+		) AS ov_d(day)
+		LEFT JOIN event_schedule_days ov_a
+			ON ov_a.event_id = %[1]s.id AND ov_a.day_date = ov_d.day::date
+		LEFT JOIN event_schedule_days ov_b
+			ON ov_b.event_id = %[2]s.id AND ov_b.day_date = ov_d.day::date
+		WHERE COALESCE(ov_a.start_time, '00:00') < COALESCE(ov_b.end_time, '23:59')
+		  AND COALESCE(ov_b.start_time, '00:00') < COALESCE(ov_a.end_time, '23:59')
+	)`, a, b)
 }
 
 func (s *Store) ListAvailability(ctx context.Context, eventID string) ([]domain.Material, error) {
@@ -642,6 +678,7 @@ func (s *Store) ListAvailability(ctx context.Context, eventID string) ([]domain.
 			AND reserved.ends_on >= CURRENT_DATE
 			AND reserved.starts_on <= target.ends_on
 			AND reserved.ends_on >= target.starts_on
+			AND ` + eventsTimeOverlapSQL("reserved", "target") + `
 		GROUP BY m.id, t.id, t.name
 		ORDER BY m.name`, eventID)
 	if err != nil {
@@ -703,6 +740,7 @@ func (s *Store) ListPackingLines(ctx context.Context, eventID string) ([]domain.
 		             AND other_event.ends_on >= CURRENT_DATE
 		             AND other_event.starts_on <= target.ends_on
 		             AND other_event.ends_on >= target.starts_on
+		             AND ` + eventsTimeOverlapSQL("other_event", "target") + `
 		       ), 0))::int AS available
 		FROM events target
 		JOIN event_material_requirements current ON current.event_id = target.id
@@ -805,6 +843,7 @@ func (s *Store) eventMaterialStock(ctx context.Context, tx pgx.Tx, eventID, mate
 		             AND reserved.ends_on >= CURRENT_DATE
 		             AND reserved.starts_on <= e.ends_on
 		             AND reserved.ends_on >= e.starts_on
+		             AND ` + eventsTimeOverlapSQL("reserved", "e") + `
 		       ), 0))::int
 		FROM events e
 		JOIN materials m ON m.id = $2::uuid
@@ -829,7 +868,8 @@ func (s *Store) directBookingsForConflict(ctx context.Context, tx pgx.Tx, eventI
 		WHERE pl.material_id = $2::uuid
 		  AND e.id <> target.id
 		  AND e.status = 'confirmed' AND e.ends_on >= CURRENT_DATE
-		  AND e.starts_on <= target.ends_on AND e.ends_on >= target.starts_on`
+		  AND e.starts_on <= target.ends_on AND e.ends_on >= target.starts_on
+		  AND ` + eventsTimeOverlapSQL("e", "target")
 	args := []any{eventID, materialID}
 	if lineIDs != nil {
 		query += ` AND pl.id::text = ANY($3::text[])`
@@ -1510,9 +1550,9 @@ func (s *Store) GetAuthUserByUsername(ctx context.Context, username string) (dom
 	var user domain.User
 	var passwordHash string
 	err := s.db.QueryRow(ctx, `
-		SELECT id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at, password_hash
+		SELECT id::text, username, first_name, last_name, role, password_change_required, totp_enabled, passkey_enabled, created_at, password_hash
 		FROM users WHERE username = $1`, username,
-	).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt, &passwordHash)
+	).Scan(&user.ID, &user.Username, &user.FirstName, &user.LastName, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt, &passwordHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, "", domain.ErrUnauthorized
 	}
@@ -1523,9 +1563,9 @@ func (s *Store) GetAuthUserByID(ctx context.Context, id string) (domain.User, st
 	var user domain.User
 	var passwordHash string
 	err := s.db.QueryRow(ctx, `
-		SELECT id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at, password_hash
+		SELECT id::text, username, first_name, last_name, role, password_change_required, totp_enabled, passkey_enabled, created_at, password_hash
 		FROM users WHERE id = $1`, id,
-	).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt, &passwordHash)
+	).Scan(&user.ID, &user.Username, &user.FirstName, &user.LastName, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt, &passwordHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, "", domain.ErrNotFound
 	}
@@ -1534,7 +1574,7 @@ func (s *Store) GetAuthUserByID(ctx context.Context, id string) (domain.User, st
 
 func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 	rows, err := s.db.Query(ctx, `
-		SELECT id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at
+		SELECT id::text, username, first_name, last_name, role, password_change_required, totp_enabled, passkey_enabled, created_at
 		FROM users ORDER BY username`)
 	if err != nil {
 		return nil, err
@@ -1543,7 +1583,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 	users := make([]domain.User, 0)
 	for rows.Next() {
 		var user domain.User
-		if err := rows.Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt); err != nil {
+		if err := rows.Scan(&user.ID, &user.Username, &user.FirstName, &user.LastName, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt); err != nil {
 			return nil, err
 		}
 		users = append(users, user)
@@ -1551,7 +1591,7 @@ func (s *Store) ListUsers(ctx context.Context) ([]domain.User, error) {
 	return users, rows.Err()
 }
 
-func (s *Store) CreateUser(ctx context.Context, username, passwordHash, role string) (domain.User, error) {
+func (s *Store) CreateUser(ctx context.Context, username, passwordHash, role, firstName, lastName string) (domain.User, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return domain.User{}, err
@@ -1564,11 +1604,11 @@ func (s *Store) CreateUser(ctx context.Context, username, passwordHash, role str
 	}
 	var user domain.User
 	err = tx.QueryRow(ctx, `
-		INSERT INTO users (username, password_hash, role)
-		VALUES ($1, $2, $3)
-		RETURNING id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
-		username, passwordHash, role,
-	).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
+		INSERT INTO users (username, password_hash, role, first_name, last_name)
+		VALUES ($1, $2, $3, $4, $5)
+		RETURNING id::text, username, first_name, last_name, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
+		username, passwordHash, role, firstName, lastName,
+	).Scan(&user.ID, &user.Username, &user.FirstName, &user.LastName, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
 	if err != nil {
 		return domain.User{}, mapUserWriteError(err)
 	}
@@ -1578,7 +1618,7 @@ func (s *Store) CreateUser(ctx context.Context, username, passwordHash, role str
 	return user, nil
 }
 
-func (s *Store) UpdateUser(ctx context.Context, id, username, passwordHash, role string) (domain.User, error) {
+func (s *Store) UpdateUser(ctx context.Context, id, username, passwordHash, role, firstName, lastName string) (domain.User, error) {
 	tx, err := s.db.Begin(ctx)
 	if err != nil {
 		return domain.User{}, err
@@ -1606,20 +1646,21 @@ func (s *Store) UpdateUser(ctx context.Context, id, username, passwordHash, role
 	}
 	if passwordHash == "" {
 		err = tx.QueryRow(ctx, `
-			UPDATE users SET username = $2, role = $3, updated_at = now()
+			UPDATE users SET username = $2, role = $3, first_name = $4, last_name = $5, updated_at = now()
 			WHERE id = $1
-			RETURNING id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
-			id, username, role,
-		).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
+			RETURNING id::text, username, first_name, last_name, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
+			id, username, role, firstName, lastName,
+		).Scan(&user.ID, &user.Username, &user.FirstName, &user.LastName, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
 	} else {
 		err = tx.QueryRow(ctx, `
-			UPDATE users SET username = $2, password_hash = $3, role = $4, password_change_required = true,
+			UPDATE users SET username = $2, password_hash = $3, role = $4, first_name = $5, last_name = $6,
+			                 password_change_required = true,
 			                 totp_secret_encrypted = NULL, totp_enabled = false, totp_last_step = 0,
 			                 passkey_enabled = false, updated_at = now()
 			WHERE id = $1
-			RETURNING id::text, username, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
-			id, username, passwordHash, role,
-		).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
+			RETURNING id::text, username, first_name, last_name, role, password_change_required, totp_enabled, passkey_enabled, created_at`,
+			id, username, passwordHash, role, firstName, lastName,
+		).Scan(&user.ID, &user.Username, &user.FirstName, &user.LastName, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled, &user.CreatedAt)
 	}
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, domain.ErrNotFound
@@ -2529,7 +2570,7 @@ func (s *Store) GetWorkspaceSettings(ctx context.Context) (domain.WorkspaceSetti
 	err := s.db.QueryRow(ctx, `
 		SELECT
 			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
-			billing_profile, billing_default_currency, billing_language, billing_iban, billing_bic,
+			billing_profile, billing_default_currency, billing_language, billing_date_format, default_staff_hourly_rate_cents, billing_iban, billing_bic,
 			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason,
 			quote_intro_de, quote_outro_de, quote_intro_en, quote_outro_en,
 			invoice_intro_de, invoice_outro_de, invoice_intro_en, invoice_outro_en
@@ -2547,6 +2588,8 @@ func (s *Store) GetWorkspaceSettings(ctx context.Context) (domain.WorkspaceSetti
 		&out.Billing.Profile,
 		&out.Billing.DefaultCurrency,
 		&out.Billing.Language,
+		&out.Billing.DateFormat,
+		&out.Billing.DefaultStaffHourlyRateCents,
 		&out.Billing.IBAN,
 		&out.Billing.BIC,
 		&out.Billing.EndpointID,
@@ -2577,7 +2620,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		INSERT INTO workspace_settings (
 			id,
 			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
-			billing_profile, billing_default_currency, billing_language, billing_iban, billing_bic,
+			billing_profile, billing_default_currency, billing_language, billing_date_format, default_staff_hourly_rate_cents, billing_iban, billing_bic,
 			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason,
 			quote_intro_de, quote_outro_de, quote_intro_en, quote_outro_en,
 			invoice_intro_de, invoice_outro_de, invoice_intro_en, invoice_outro_en,
@@ -2585,10 +2628,10 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		) VALUES (
 			1,
 			$1, $2, $3, $4, $5, $6, $7, $8,
-			$9, $10, $11, $12, $13,
-			$14, $15, $16, $17,
-			$18, $19, $20, $21,
-			$22, $23, $24, $25,
+			$9, $10, $11, $12, $13, $14, $15,
+			$16, $17, $18, $19,
+			$20, $21, $22, $23,
+			$24, $25, $26, $27,
 			now()
 		)
 		ON CONFLICT (id) DO UPDATE SET
@@ -2603,6 +2646,8 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 			billing_profile = EXCLUDED.billing_profile,
 			billing_default_currency = EXCLUDED.billing_default_currency,
 			billing_language = EXCLUDED.billing_language,
+			billing_date_format = EXCLUDED.billing_date_format,
+			default_staff_hourly_rate_cents = EXCLUDED.default_staff_hourly_rate_cents,
 			billing_iban = EXCLUDED.billing_iban,
 			billing_bic = EXCLUDED.billing_bic,
 			billing_endpoint_id = EXCLUDED.billing_endpoint_id,
@@ -2620,7 +2665,7 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 			updated_at = now()
 		RETURNING
 			org_name, org_street, org_postal_code, org_city, org_country_code, org_vat_id, org_email, org_phone,
-			billing_profile, billing_default_currency, billing_language, billing_iban, billing_bic,
+			billing_profile, billing_default_currency, billing_language, billing_date_format, default_staff_hourly_rate_cents, billing_iban, billing_bic,
 			billing_endpoint_id, billing_endpoint_scheme, billing_zero_tax_category, billing_tax_exemption_reason,
 			quote_intro_de, quote_outro_de, quote_intro_en, quote_outro_en,
 			invoice_intro_de, invoice_outro_de, invoice_intro_en, invoice_outro_en
@@ -2636,6 +2681,8 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		settings.Billing.Profile,
 		settings.Billing.DefaultCurrency,
 		settings.Billing.Language,
+		settings.Billing.DateFormat,
+		settings.Billing.DefaultStaffHourlyRateCents,
 		settings.Billing.IBAN,
 		settings.Billing.BIC,
 		settings.Billing.EndpointID,
@@ -2662,6 +2709,8 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		&out.Billing.Profile,
 		&out.Billing.DefaultCurrency,
 		&out.Billing.Language,
+		&out.Billing.DateFormat,
+		&out.Billing.DefaultStaffHourlyRateCents,
 		&out.Billing.IBAN,
 		&out.Billing.BIC,
 		&out.Billing.EndpointID,
@@ -2681,4 +2730,310 @@ func (s *Store) SaveWorkspaceSettings(ctx context.Context, settings domain.Works
 		return domain.WorkspaceSettings{}, err
 	}
 	return out, nil
+}
+
+func (s *Store) ListStaff(ctx context.Context) ([]domain.StaffMember, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT
+			st.id::text,
+			COALESCE(st.user_id::text, ''),
+			COALESCE(u.username, ''),
+			st.first_name,
+			st.last_name,
+			st.role,
+			st.email,
+			st.phone,
+			st.notes,
+			st.hourly_rate_cents,
+			st.created_at,
+			st.updated_at
+		FROM staff st
+		LEFT JOIN users u ON u.id = st.user_id
+		ORDER BY LOWER(st.last_name), LOWER(st.first_name), st.created_at
+	`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.StaffMember, 0)
+	for rows.Next() {
+		var m domain.StaffMember
+		if err := rows.Scan(
+			&m.ID, &m.UserID, &m.Username, &m.FirstName, &m.LastName,
+			&m.Role, &m.Email, &m.Phone, &m.Notes, &m.HourlyRateCents, &m.CreatedAt, &m.UpdatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, m)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) CreateStaff(ctx context.Context, input domain.StaffMember) (domain.StaffMember, error) {
+	var m domain.StaffMember
+	err := s.db.QueryRow(ctx, `
+		INSERT INTO staff (user_id, first_name, last_name, role, email, phone, notes, hourly_rate_cents)
+		VALUES (NULLIF($1, '')::uuid, $2, $3, $4, $5, $6, $7, $8)
+		RETURNING id::text, COALESCE(user_id::text, ''), first_name, last_name, role, email, phone, notes, hourly_rate_cents, created_at, updated_at
+	`,
+		input.UserID, input.FirstName, input.LastName, input.Role, input.Email, input.Phone, input.Notes, input.HourlyRateCents,
+	).Scan(
+		&m.ID, &m.UserID, &m.FirstName, &m.LastName,
+		&m.Role, &m.Email, &m.Phone, &m.Notes, &m.HourlyRateCents, &m.CreatedAt, &m.UpdatedAt,
+	)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			if pgErr.Code == "23505" {
+				return domain.StaffMember{}, domain.ErrAlreadyExists
+			}
+			if pgErr.Code == "22P02" || pgErr.Code == "23503" {
+				return domain.StaffMember{}, domain.ErrInvalidInput
+			}
+		}
+		return domain.StaffMember{}, err
+	}
+	return m, nil
+}
+
+func (s *Store) UpdateStaff(ctx context.Context, id string, input domain.StaffMember) (domain.StaffMember, error) {
+	var m domain.StaffMember
+	err := s.db.QueryRow(ctx, `
+		UPDATE staff
+		SET
+			user_id = NULLIF($2, '')::uuid,
+			first_name = $3,
+			last_name = $4,
+			role = $5,
+			email = $6,
+			phone = $7,
+			notes = $8,
+			hourly_rate_cents = $9,
+			updated_at = now()
+		WHERE id = $1::uuid
+		RETURNING id::text, COALESCE(user_id::text, ''), first_name, last_name, role, email, phone, notes, hourly_rate_cents, created_at, updated_at
+	`,
+		id, input.UserID, input.FirstName, input.LastName, input.Role, input.Email, input.Phone, input.Notes, input.HourlyRateCents,
+	).Scan(
+		&m.ID, &m.UserID, &m.FirstName, &m.LastName,
+		&m.Role, &m.Email, &m.Phone, &m.Notes, &m.HourlyRateCents, &m.CreatedAt, &m.UpdatedAt,
+	)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return domain.StaffMember{}, domain.ErrNotFound
+	}
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) {
+			if pgErr.Code == "23505" {
+				return domain.StaffMember{}, domain.ErrAlreadyExists
+			}
+			if pgErr.Code == "22P02" || pgErr.Code == "23503" {
+				return domain.StaffMember{}, domain.ErrInvalidInput
+			}
+		}
+		return domain.StaffMember{}, err
+	}
+	return m, nil
+}
+
+func (s *Store) DeleteStaff(ctx context.Context, id string) error {
+	tag, err := s.db.Exec(ctx, `DELETE FROM staff WHERE id = $1::uuid`, id)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return domain.ErrInvalidInput
+		}
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) ListEventStaff(ctx context.Context, eventID string) ([]domain.EventStaffAssignment, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT
+			es.id::text,
+			es.event_id::text,
+			es.staff_id::text,
+			st.first_name,
+			st.last_name,
+			COALESCE(u.username, ''),
+			st.role,
+			st.hourly_rate_cents
+		FROM event_staff es
+		JOIN staff st ON st.id = es.staff_id
+		LEFT JOIN users u ON u.id = st.user_id
+		WHERE es.event_id = $1::uuid
+		ORDER BY LOWER(st.last_name), LOWER(st.first_name), es.created_at
+	`, eventID)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return nil, domain.ErrInvalidInput
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.EventStaffAssignment, 0)
+	for rows.Next() {
+		var a domain.EventStaffAssignment
+		if err := rows.Scan(
+			&a.ID, &a.EventID, &a.StaffID, &a.FirstName, &a.LastName,
+			&a.Username, &a.Role, &a.HourlyRateCents,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, a)
+	}
+	return items, rows.Err()
+}
+
+func (s *Store) AddEventStaff(ctx context.Context, eventID, staffID string) (domain.EventStaffAssignment, error) {
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.EventStaffAssignment{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	var conflictExists bool
+	err = tx.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1
+			FROM events target
+			JOIN event_staff es ON es.staff_id = $2::uuid AND es.event_id <> target.id
+			JOIN events other ON other.id = es.event_id AND other.status = 'confirmed'
+			WHERE target.id = $1::uuid
+			  AND other.starts_on <= target.ends_on
+			  AND other.ends_on >= target.starts_on
+			  AND EXISTS (
+				SELECT 1
+				FROM generate_series(
+					GREATEST(target.starts_on, other.starts_on),
+					LEAST(target.ends_on, other.ends_on),
+					interval '1 day'
+				) AS d(day)
+				LEFT JOIN event_schedule_days ts
+					ON ts.event_id = target.id AND ts.day_date = d.day::date
+				LEFT JOIN event_schedule_days os
+					ON os.event_id = other.id AND os.day_date = d.day::date
+				WHERE COALESCE(ts.start_time, '00:00') < COALESCE(os.end_time, '23:59')
+				  AND COALESCE(os.start_time, '00:00') < COALESCE(ts.end_time, '23:59')
+			  )
+		)
+	`, eventID, staffID).Scan(&conflictExists)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && (pgErr.Code == "22P02" || pgErr.Code == "23503") {
+			return domain.EventStaffAssignment{}, domain.ErrInvalidInput
+		}
+		return domain.EventStaffAssignment{}, err
+	}
+	if conflictExists {
+		return domain.EventStaffAssignment{}, domain.ErrAlreadyExists
+	}
+
+	var a domain.EventStaffAssignment
+	err = tx.QueryRow(ctx, `
+		INSERT INTO event_staff (event_id, staff_id)
+		VALUES ($1::uuid, $2::uuid)
+		ON CONFLICT (event_id, staff_id) DO UPDATE SET staff_id = EXCLUDED.staff_id
+		RETURNING id::text, event_id::text, staff_id::text
+	`, eventID, staffID).Scan(&a.ID, &a.EventID, &a.StaffID)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && (pgErr.Code == "22P02" || pgErr.Code == "23503") {
+			return domain.EventStaffAssignment{}, domain.ErrInvalidInput
+		}
+		return domain.EventStaffAssignment{}, err
+	}
+	_ = tx.QueryRow(ctx, `
+		SELECT st.first_name, st.last_name, COALESCE(u.username, ''), st.role, st.hourly_rate_cents
+		FROM staff st
+		LEFT JOIN users u ON u.id = st.user_id
+		WHERE st.id = $1::uuid
+	`, staffID).Scan(&a.FirstName, &a.LastName, &a.Username, &a.Role, &a.HourlyRateCents)
+	if err := tx.Commit(ctx); err != nil {
+		return domain.EventStaffAssignment{}, err
+	}
+	return a, nil
+}
+
+func (s *Store) RemoveEventStaff(ctx context.Context, eventID, staffID string) error {
+	tag, err := s.db.Exec(ctx, `
+		DELETE FROM event_staff WHERE event_id = $1::uuid AND staff_id = $2::uuid
+	`, eventID, staffID)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return domain.ErrInvalidInput
+		}
+		return err
+	}
+	if tag.RowsAffected() == 0 {
+		return domain.ErrNotFound
+	}
+	return nil
+}
+
+func (s *Store) ListStaffAvailability(ctx context.Context, eventID string) ([]domain.StaffAvailability, error) {
+	rows, err := s.db.Query(ctx, `
+		SELECT
+			st.id::text,
+			st.first_name,
+			st.last_name,
+			COALESCE(u.username, ''),
+			st.role,
+			st.hourly_rate_cents,
+			COALESCE(conflict.name, '') AS conflict_event_name
+		FROM staff st
+		LEFT JOIN users u ON u.id = st.user_id
+		LEFT JOIN LATERAL (
+			SELECT other.name
+			FROM events target
+			JOIN event_staff es ON es.staff_id = st.id AND es.event_id <> target.id
+			JOIN events other ON other.id = es.event_id AND other.status = 'confirmed'
+			WHERE target.id = $1::uuid
+			  AND other.starts_on <= target.ends_on
+			  AND other.ends_on >= target.starts_on
+			  AND EXISTS (
+				SELECT 1
+				FROM generate_series(
+					GREATEST(target.starts_on, other.starts_on),
+					LEAST(target.ends_on, other.ends_on),
+					interval '1 day'
+				) AS d(day)
+				LEFT JOIN event_schedule_days ts
+					ON ts.event_id = target.id AND ts.day_date = d.day::date
+				LEFT JOIN event_schedule_days os
+					ON os.event_id = other.id AND os.day_date = d.day::date
+				WHERE COALESCE(ts.start_time, '00:00') < COALESCE(os.end_time, '23:59')
+				  AND COALESCE(os.start_time, '00:00') < COALESCE(ts.end_time, '23:59')
+			  )
+			LIMIT 1
+		) conflict ON true
+		ORDER BY LOWER(st.last_name), LOWER(st.first_name), st.created_at
+	`, eventID)
+	if err != nil {
+		var pgErr *pgconn.PgError
+		if errors.As(err, &pgErr) && pgErr.Code == "22P02" {
+			return nil, domain.ErrInvalidInput
+		}
+		return nil, err
+	}
+	defer rows.Close()
+	items := make([]domain.StaffAvailability, 0)
+	for rows.Next() {
+		var a domain.StaffAvailability
+		if err := rows.Scan(
+			&a.ID, &a.FirstName, &a.LastName, &a.Username,
+			&a.Role, &a.HourlyRateCents, &a.ConflictEventName,
+		); err != nil {
+			return nil, err
+		}
+		a.Available = a.ConflictEventName == ""
+		items = append(items, a)
+	}
+	return items, rows.Err()
 }

@@ -39,77 +39,86 @@ type Seller struct {
 }
 
 type labels struct {
-	invoice       string
-	quote         string
-	issueDate     string
-	dueDate       string
-	from          string
-	billTo        string
-	untagged      string
-	description   string
-	qty           string
-	days          string
-	unit          string
-	dayTotal      string
-	amount        string
-	subtotal      string
-	tax           string
-	total         string
-	vatID         string
-	email         string
-	phone         string
-	paymentTitle  string
-	accountHolder string
+	invoice         string
+	quote           string
+	issueDate       string
+	dueDate         string
+	from            string
+	billTo          string
+	untagged        string
+	staffSection    string
+	materialSection string
+	description     string
+	qty             string
+	days            string
+	unit            string
+	dayTotal        string
+	hours           string
+	amount          string
+	subtotal        string
+	tax             string
+	total           string
+	vatID           string
+	email           string
+	phone           string
+	paymentTitle    string
+	accountHolder   string
 }
 
 func pdfLabels(lang string) labels {
 	if strings.EqualFold(strings.TrimSpace(lang), "en") {
 		return labels{
-			invoice:       "INVOICE",
-			quote:         "QUOTE",
-			issueDate:     "Issue date: ",
-			dueDate:       "Due date: ",
-			from:          "FROM",
-			billTo:        "BILL TO",
-			untagged:      "Untagged",
-			description:   "DESCRIPTION",
-			qty:           "QTY",
-			days:          "DAYS",
-			unit:          "UNIT",
-			dayTotal:      "DAY TOTAL",
-			amount:        "AMOUNT",
-			subtotal:      "Subtotal",
-			tax:           "Tax",
-			total:         "Total",
-			vatID:         "VAT ID: ",
-			email:         "Email: ",
-			phone:         "Phone: ",
-			paymentTitle:  "Payment details",
-			accountHolder: "Account holder: ",
+			invoice:         "INVOICE",
+			quote:           "QUOTE",
+			issueDate:       "Issue date: ",
+			dueDate:         "Due date: ",
+			from:            "FROM",
+			billTo:          "BILL TO",
+			untagged:        "Untagged",
+			staffSection:    "STAFF",
+			materialSection: "EQUIPMENT",
+			description:     "DESCRIPTION",
+			qty:             "QTY",
+			days:            "DAYS",
+			unit:            "UNIT",
+			dayTotal:        "DAY TOTAL",
+			hours:           "HOURS",
+			amount:          "AMOUNT",
+			subtotal:        "Subtotal",
+			tax:             "Tax",
+			total:           "Total",
+			vatID:           "VAT ID: ",
+			email:           "Email: ",
+			phone:           "Phone: ",
+			paymentTitle:    "Payment details",
+			accountHolder:   "Account holder: ",
 		}
 	}
 	return labels{
-		invoice:       "RECHNUNG",
-		quote:         "ANGEBOT",
-		issueDate:     "Rechnungsdatum: ",
-		dueDate:       "Fälligkeitsdatum: ",
-		from:          "ABSENDER",
-		billTo:        "RECHNUNGSEMPFÄNGER",
-		untagged:      "Ohne Tag",
-		description:   "BESCHREIBUNG",
-		qty:           "MENGE",
-		days:          "TAGE",
-		unit:          "EINZEL",
-		dayTotal:      "PRO TAG",
-		amount:        "BETRAG",
-		subtotal:      "Zwischensumme",
-		tax:           "USt.",
-		total:         "Gesamtbetrag",
-		vatID:         "USt-IdNr.: ",
-		email:         "E-Mail: ",
-		phone:         "Tel.: ",
-		paymentTitle:  "Bankverbindung",
-		accountHolder: "Kontoinhaber: ",
+		invoice:         "RECHNUNG",
+		quote:           "ANGEBOT",
+		issueDate:       "Rechnungsdatum: ",
+		dueDate:         "Fälligkeitsdatum: ",
+		from:            "ABSENDER",
+		billTo:          "RECHNUNGSEMPFÄNGER",
+		untagged:        "Ohne Tag",
+		staffSection:    "MITARBEITER",
+		materialSection: "MATERIAL",
+		description:     "BESCHREIBUNG",
+		qty:             "MENGE",
+		days:            "TAGE",
+		unit:            "EINZEL",
+		dayTotal:        "PRO TAG",
+		hours:           "STUNDEN",
+		amount:          "BETRAG",
+		subtotal:        "Zwischensumme",
+		tax:             "USt.",
+		total:           "Gesamtbetrag",
+		vatID:           "USt-IdNr.: ",
+		email:           "E-Mail: ",
+		phone:           "Tel.: ",
+		paymentTitle:    "Bankverbindung",
+		accountHolder:   "Kontoinhaber: ",
 	}
 }
 
@@ -297,54 +306,103 @@ func Generate(doc domain.Document, seller Seller) ([]byte, error) {
 		pdf.MultiCell(180, 5, text(salutation+"\n"+bodyText), "", "L", false)
 		pdf.Ln(3)
 	}
-	w := computeColumnWidths(pdf, l, doc, text)
-	drawTableHeader(pdf, l, w, text(doc.Currency), text)
 
-	groups := make(map[string][]domain.DocumentLine)
-	for _, line := range doc.Lines {
-		tag := strings.TrimSpace(line.Tag)
-		if tag == "" {
-			tag = l.untagged
-		}
-		groups[tag] = append(groups[tag], line)
-	}
-	tags := make([]string, 0, len(groups))
-	for tag := range groups {
-		tags = append(tags, tag)
-	}
-	sort.Strings(tags)
-	for _, tag := range tags {
-		if pdf.GetY()+12 > 275 {
-			pdf.AddPage()
-			drawTableHeader(pdf, l, w, text(doc.Currency), text)
-		}
-		// Gruppenzeile: klare, gleichmäßige obere/untere Linie, keine doppelten Kanten
-		groupY := pdf.GetY()
-		pdf.SetFont("Arial", "B", 9)
-		pdf.SetTextColor(68, 83, 106)
-		pdf.SetFillColor(242, 245, 249)
-		pdf.SetDrawColor(203, 213, 225)
-		pdf.SetLineWidth(0.2)
-		pdf.Rect(15, groupY, 180, 7, "F")
-		pdf.Line(15, groupY, 195, groupY)
-		pdf.Line(15, groupY+7, 195, groupY+7)
-		pdf.SetXY(17, groupY)
-		pdf.CellFormat(176, 7, text(tag), "", 1, "L", false, 0, "")
-		pdf.SetY(groupY + 7)
+	materialLines, staffLines := splitDocumentLines(doc.Lines)
+	cur := text(doc.Currency)
 
-		for _, line := range groups[tag] {
-			cleanDesc, units, days := parseLineUnitsAndDays(line.Description, line.Quantity)
-			unitCents := singleUnitPrice(line, units, days)
-			dayTotalCents := dailyTotalPrice(line, unitCents, units)
+	if len(materialLines) > 0 {
+		w := computeColumnWidths(pdf, l, materialLines, cur, text)
+		drawTableHeader(pdf, l, w, cur, text)
+
+		groups := make(map[string][]domain.DocumentLine)
+		for _, line := range materialLines {
+			tag := strings.TrimSpace(line.Tag)
+			if tag == "" {
+				tag = l.untagged
+			}
+			groups[tag] = append(groups[tag], line)
+		}
+		tags := make([]string, 0, len(groups))
+		for tag := range groups {
+			tags = append(tags, tag)
+		}
+		sort.Strings(tags)
+		for _, tag := range tags {
+			if pdf.GetY()+12 > 275 {
+				pdf.AddPage()
+				drawTableHeader(pdf, l, w, cur, text)
+			}
+			groupY := pdf.GetY()
+			pdf.SetFont("Arial", "B", 9)
+			pdf.SetTextColor(68, 83, 106)
+			pdf.SetFillColor(242, 245, 249)
+			pdf.SetDrawColor(203, 213, 225)
+			pdf.SetLineWidth(0.2)
+			pdf.Rect(15, groupY, 180, 7, "F")
+			pdf.Line(15, groupY, 195, groupY)
+			pdf.Line(15, groupY+7, 195, groupY+7)
+			pdf.SetXY(17, groupY)
+			pdf.CellFormat(176, 7, text(tag), "", 1, "L", false, 0, "")
+			pdf.SetY(groupY + 7)
+
+			for _, line := range groups[tag] {
+				cleanDesc, units, days := parseLineUnitsAndDays(line.Description, line.Quantity)
+				unitCents := singleUnitPrice(line, units, days)
+				dayTotalCents := dailyTotalPrice(line, unitCents, units)
+				description := text(cleanDesc)
+				descriptionLines := pdf.SplitText(cleanDesc, w.desc-4)
+				rowHeight := float64(len(descriptionLines))*5 + 2
+				if rowHeight < 8 {
+					rowHeight = 8
+				}
+				if pdf.GetY()+rowHeight > 280 {
+					pdf.AddPage()
+					drawTableHeader(pdf, l, w, cur, text)
+				}
+				x, y := 15.0, pdf.GetY()
+				pdf.SetDrawColor(226, 232, 240)
+				pdf.SetLineWidth(0.2)
+				pdf.SetFont("Arial", "", 9)
+				pdf.SetTextColor(62, 74, 91)
+
+				pdf.SetXY(x+2, y+1)
+				pdf.MultiCell(w.desc-4, 5, description, "", "L", false)
+
+				pdf.SetXY(x+w.desc, y)
+				pdf.CellFormat(w.unit, rowHeight, formatMoney(unitCents, cur), "", 0, "R", false, 0, "")
+				pdf.CellFormat(w.qty, rowHeight, text(units), "", 0, "C", false, 0, "")
+				pdf.CellFormat(w.dayTotal, rowHeight, formatMoney(dayTotalCents, cur), "", 0, "R", false, 0, "")
+				pdf.CellFormat(w.days, rowHeight, text(days), "", 0, "C", false, 0, "")
+				pdf.CellFormat(w.amount, rowHeight, formatMoney(line.NetCents, cur), "", 1, "R", false, 0, "")
+
+				pdf.Line(x, y+rowHeight, x+180, y+rowHeight)
+				pdf.SetY(y + rowHeight)
+			}
+		}
+	}
+
+	if len(staffLines) > 0 {
+		if len(materialLines) > 0 {
+			pdf.Ln(6)
+		}
+		sw := computeStaffColumnWidths(pdf, l, staffLines, cur, text)
+		drawStaffTableHeader(pdf, l, sw, cur, text)
+
+		for _, line := range staffLines {
+			cleanDesc, hours := parseStaffLine(line.Description, line.Quantity)
+			rateCents := line.UnitCents
+			if rateCents == 0 && line.Quantity > 0 && line.NetCents > 0 {
+				rateCents = line.NetCents / int64(line.Quantity)
+			}
 			description := text(cleanDesc)
-			descriptionLines := pdf.SplitText(cleanDesc, w.desc-4)
+			descriptionLines := pdf.SplitText(cleanDesc, sw.desc-4)
 			rowHeight := float64(len(descriptionLines))*5 + 2
 			if rowHeight < 8 {
 				rowHeight = 8
 			}
 			if pdf.GetY()+rowHeight > 280 {
 				pdf.AddPage()
-				drawTableHeader(pdf, l, w, text(doc.Currency), text)
+				drawStaffTableHeader(pdf, l, sw, cur, text)
 			}
 			x, y := 15.0, pdf.GetY()
 			pdf.SetDrawColor(226, 232, 240)
@@ -352,16 +410,13 @@ func Generate(doc domain.Document, seller Seller) ([]byte, error) {
 			pdf.SetFont("Arial", "", 9)
 			pdf.SetTextColor(62, 74, 91)
 
-			// Nur untere Linie pro Zeile (verhindert überlagerte Rahmenstärken)
 			pdf.SetXY(x+2, y+1)
-			pdf.MultiCell(w.desc-4, 5, description, "", "L", false)
+			pdf.MultiCell(sw.desc-4, 5, description, "", "L", false)
 
-			pdf.SetXY(x+w.desc, y)
-			pdf.CellFormat(w.unit, rowHeight, formatMoney(unitCents, text(doc.Currency)), "", 0, "R", false, 0, "")
-			pdf.CellFormat(w.qty, rowHeight, text(units), "", 0, "C", false, 0, "")
-			pdf.CellFormat(w.dayTotal, rowHeight, formatMoney(dayTotalCents, text(doc.Currency)), "", 0, "R", false, 0, "")
-			pdf.CellFormat(w.days, rowHeight, text(days), "", 0, "C", false, 0, "")
-			pdf.CellFormat(w.amount, rowHeight, formatMoney(line.NetCents, text(doc.Currency)), "", 1, "R", false, 0, "")
+			pdf.SetXY(x+sw.desc, y)
+			pdf.CellFormat(sw.rate, rowHeight, formatMoney(rateCents, cur), "", 0, "R", false, 0, "")
+			pdf.CellFormat(sw.hours, rowHeight, text(hours), "", 0, "C", false, 0, "")
+			pdf.CellFormat(sw.amount, rowHeight, formatMoney(line.NetCents, cur), "", 1, "R", false, 0, "")
 
 			pdf.Line(x, y+rowHeight, x+180, y+rowHeight)
 			pdf.SetY(y + rowHeight)
@@ -372,10 +427,10 @@ func Generate(doc domain.Document, seller Seller) ([]byte, error) {
 		pdf.AddPage()
 	}
 	pdf.Ln(5)
-	drawTotal(pdf, text(l.subtotal), doc.NetCents, text(doc.Currency), false)
+	drawTotal(pdf, text(l.subtotal), doc.NetCents, cur, false)
 	taxLabel := formatTaxLabel(l.tax, doc, seller.ZeroTaxCategory)
-	drawTotal(pdf, text(taxLabel), doc.TaxCents, text(doc.Currency), false)
-	drawTotal(pdf, text(l.total), doc.GrossCents, text(doc.Currency), true)
+	drawTotal(pdf, text(taxLabel), doc.TaxCents, cur, false)
+	drawTotal(pdf, text(l.total), doc.GrossCents, cur, true)
 
 	if doc.TaxCents == 0 {
 		if note := zeroTaxNote(seller.ZeroTaxCategory, seller.TaxExemptionReason, seller.Language); note != "" {
@@ -454,7 +509,36 @@ func Generate(doc domain.Document, seller Seller) ([]byte, error) {
 	return output.Bytes(), nil
 }
 
-var lineUnitsDaysRe = regexp.MustCompile(`\s*·\s*(\d+)\s+units?\s*×\s*(\d+)\s+days?\s*$`)
+var (
+	lineUnitsDaysRe = regexp.MustCompile(`\s*·\s*(\d+)\s+units?\s*×\s*(\d+)\s+days?\s*$`)
+	lineHoursRe     = regexp.MustCompile(`\s*·\s*(\d+)\s+hours?\s*$`)
+)
+
+func splitDocumentLines(lines []domain.DocumentLine) (materials, staff []domain.DocumentLine) {
+	for _, line := range lines {
+		tag := strings.ToLower(strings.TrimSpace(line.Tag))
+		switch tag {
+		case "staff", "mitarbeiter", "crew", "personal":
+			staff = append(staff, line)
+			continue
+		}
+		if lineHoursRe.MatchString(line.Description) {
+			staff = append(staff, line)
+			continue
+		}
+		materials = append(materials, line)
+	}
+	return materials, staff
+}
+
+func parseStaffLine(description string, qty int) (cleanDesc, hours string) {
+	if m := lineHoursRe.FindStringSubmatchIndex(description); m != nil {
+		cleanDesc = strings.TrimSpace(description[:m[0]])
+		hours = description[m[2]:m[3]]
+		return cleanDesc, hours
+	}
+	return description, fmt.Sprint(qty)
+}
 
 func parseLineUnitsAndDays(description string, qty int) (cleanDesc, units, days string) {
 	if m := lineUnitsDaysRe.FindStringSubmatchIndex(description); m != nil {
@@ -498,10 +582,9 @@ type columnWidths struct {
 	amount   float64
 }
 
-func computeColumnWidths(pdf *fpdf.Fpdf, l labels, doc domain.Document, text func(string) string) columnWidths {
+func computeColumnWidths(pdf *fpdf.Fpdf, l labels, lines []domain.DocumentLine, cur string, text func(string) string) columnWidths {
 	const totalWidth = 180.0
 	const pad = 3.0
-	cur := text(doc.Currency)
 
 	pdf.SetFont("Arial", "B", 7.5)
 	w := columnWidths{
@@ -513,7 +596,7 @@ func computeColumnWidths(pdf *fpdf.Fpdf, l labels, doc domain.Document, text fun
 	}
 
 	pdf.SetFont("Arial", "", 9)
-	for _, line := range doc.Lines {
+	for _, line := range lines {
 		_, units, days := parseLineUnitsAndDays(line.Description, line.Quantity)
 		unitCents := singleUnitPrice(line, units, days)
 		dayTotalCents := dailyTotalPrice(line, unitCents, units)
@@ -540,7 +623,57 @@ func computeColumnWidths(pdf *fpdf.Fpdf, l labels, doc domain.Document, text fun
 	return w
 }
 
+type staffColumnWidths struct {
+	desc   float64
+	rate   float64
+	hours  float64
+	amount float64
+}
+
+func computeStaffColumnWidths(pdf *fpdf.Fpdf, l labels, lines []domain.DocumentLine, cur string, text func(string) string) staffColumnWidths {
+	const totalWidth = 180.0
+	const pad = 4.0
+
+	pdf.SetFont("Arial", "B", 7.5)
+	w := staffColumnWidths{
+		rate:   pdf.GetStringWidth(text(l.unit)+" ("+cur+")") + pad,
+		hours:  pdf.GetStringWidth(text(l.hours)) + pad,
+		amount: pdf.GetStringWidth(text(l.amount)+" ("+cur+")") + pad,
+	}
+
+	pdf.SetFont("Arial", "", 9)
+	for _, line := range lines {
+		rateCents := line.UnitCents
+		if rateCents == 0 && line.Quantity > 0 && line.NetCents > 0 {
+			rateCents = line.NetCents / int64(line.Quantity)
+		}
+		if v := pdf.GetStringWidth(formatMoney(rateCents, cur)) + pad; v > w.rate {
+			w.rate = v
+		}
+		if v := pdf.GetStringWidth(formatMoney(line.NetCents, cur)) + pad; v > w.amount {
+			w.amount = v
+		}
+	}
+
+	w.desc = totalWidth - (w.rate + w.hours + w.amount)
+	if w.desc < 60 {
+		w.desc = 60
+	}
+	return w
+}
+
+func drawSectionHeading(pdf *fpdf.Fpdf, title string, text func(string) string) {
+	y := pdf.GetY() + 3
+	pdf.SetFont("Arial", "B", 10)
+	pdf.SetTextColor(29, 43, 62)
+	pdf.SetXY(15, y)
+	pdf.CellFormat(180, 6, text(title), "", 1, "L", false, 0, "")
+	pdf.SetY(pdf.GetY() + 1)
+}
+
 func drawTableHeader(pdf *fpdf.Fpdf, l labels, w columnWidths, currency string, text func(string) string) {
+	drawSectionHeading(pdf, l.materialSection, text)
+
 	y := pdf.GetY()
 	pdf.SetFont("Arial", "B", 7.5)
 	pdf.SetTextColor(91, 104, 122)
@@ -558,6 +691,32 @@ func drawTableHeader(pdf *fpdf.Fpdf, l labels, w columnWidths, currency string, 
 	pdf.CellFormat(w.qty, 8, text(l.qty), "", 0, "C", false, 0, "")
 	pdf.CellFormat(w.dayTotal, 8, text(l.dayTotal)+" ("+currency+")", "", 0, "R", false, 0, "")
 	pdf.CellFormat(w.days, 8, text(l.days), "", 0, "C", false, 0, "")
+	pdf.CellFormat(w.amount, 8, text(l.amount)+" ("+currency+")", "", 1, "R", false, 0, "")
+	pdf.SetY(y + 8)
+}
+
+func drawStaffTableHeader(pdf *fpdf.Fpdf, l labels, w staffColumnWidths, currency string, text func(string) string) {
+	y := pdf.GetY() + 3
+	pdf.SetFont("Arial", "B", 10)
+	pdf.SetTextColor(29, 43, 62)
+	pdf.SetXY(15, y)
+	pdf.CellFormat(180, 6, text(l.staffSection), "", 1, "L", false, 0, "")
+
+	y = pdf.GetY() + 1
+	pdf.SetFont("Arial", "B", 7.5)
+	pdf.SetTextColor(91, 104, 122)
+	pdf.SetFillColor(248, 249, 251)
+	pdf.SetDrawColor(148, 163, 184)
+	pdf.SetLineWidth(0.25)
+
+	pdf.Rect(15, y, 180, 8, "F")
+	pdf.Line(15, y, 195, y)
+	pdf.Line(15, y+8, 195, y+8)
+
+	pdf.SetXY(15, y)
+	pdf.CellFormat(w.desc, 8, text(l.description), "", 0, "L", false, 0, "")
+	pdf.CellFormat(w.rate, 8, text(l.unit)+" ("+currency+")", "", 0, "R", false, 0, "")
+	pdf.CellFormat(w.hours, 8, text(l.hours), "", 0, "C", false, 0, "")
 	pdf.CellFormat(w.amount, 8, text(l.amount)+" ("+currency+")", "", 1, "R", false, 0, "")
 	pdf.SetY(y + 8)
 }

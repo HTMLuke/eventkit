@@ -237,11 +237,11 @@ async function renderSetDetail() {
       return `<div class="case-picker-row"${isAdded ? ` style="opacity:0.65"` : ""}>
         <div style="min-width:0;flex:1">
           <button type="button" class="case-picker-case-link" data-action="goto-case" data-case-id="${escapeHTML(c.id)}" data-case-preview="${escapeHTML(c.id)}">Case #${escapeHTML(c.number)}${c.name ? ` · ${escapeHTML(c.name)}` : ""}</button>
-          <div style="font-size:12px;display:flex;gap:6px;align-items:center"><span class="badge">Case</span>${isAdded ? `<span class="badge">Added</span><span class="muted">${existing?.quantity || 1} in set</span>` : ""}</div>
+          <div style="font-size:12px;display:flex;gap:6px;align-items:center"><span class="badge">Case</span>${isAdded ? `<span class="badge">Unavailable</span><span class="muted">${existing?.quantity || 1} in set</span>` : ""}</div>
         </div>
         <div class="case-picker-controls">
           ${isAdded
-            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Added</button>`
+            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Unavailable</button>`
             : `<input type="number" min="1" value="1" aria-label="Case quantity to add" data-set-case-qty-for="${escapeHTML(c.id)}" style="width:64px;padding:4px 6px">
                <button type="button" class="button button-primary button-small" data-action="quick-add-set-case" data-id="${escapeHTML(c.id)}">Add</button>`
           }
@@ -264,11 +264,11 @@ async function renderSetDetail() {
       return `<div class="case-picker-row"${isExhausted ? ` style="opacity:0.65"` : ""}>
         <div style="min-width:0;flex:1">
           <div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHTML(m.name)}</div>
-          <div style="font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="badge">Material</span><span class="muted">${escapeHTML(m.sku)} · ${remainingStock} free / ${totalQty} total${escapeHTML(coveredText)}</span>${isExhausted ? `<span class="badge">Added</span>` : ""}</div>
+          <div style="font-size:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap"><span class="badge">Material</span><span class="muted">${escapeHTML(m.sku)} · ${remainingStock} free / ${totalQty} total${escapeHTML(coveredText)}</span>${isExhausted ? `<span class="badge">Unavailable</span>` : ""}</div>
         </div>
         <div class="case-picker-controls">
           ${isExhausted
-            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Added</button>`
+            ? `<button type="button" class="button button-secondary button-small" disabled aria-disabled="true">Unavailable</button>`
             : `<input type="number" min="1" max="${remainingStock}" value="1" data-set-qty-for="${escapeHTML(m.id)}" style="width:64px;padding:4px 6px">
                <button type="button" class="button button-primary button-small" data-action="quick-add-set-material" data-id="${escapeHTML(m.id)}">Add</button>`
           }

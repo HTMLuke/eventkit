@@ -54,6 +54,23 @@ async function renderSettingsPage() {
         </table>
       </div>
     </section>
+
+    <section class="panel" style="margin-top: 16px;">
+      <div class="panel-header">
+        <div>
+          <div class="panel-title">Global settings</div>
+          <div class="panel-subtitle">Display defaults for dates and times across the workspace.</div>
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table>
+          <tbody>
+            <tr><td><strong>Date format</strong></td><td>${escapeHTML((billing.date_format || "dd/mm/yyyy").toUpperCase())}</td></tr>
+            <tr><td><strong>Default staff hourly rate</strong></td><td>${money(billing.default_staff_hourly_rate_cents || 0, billing.default_currency || "EUR")} / h</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
   `;
 }
 
@@ -83,6 +100,16 @@ function openSettingsModal() {
         <option value="en"${billing.language === "en" ? " selected" : ""}>English</option>
       </select>
     </label>
+    <label class="field">
+      <span>Date format (global)</span>
+      <select name="billing_date_format" class="form-control" required>
+        <option value="dd/mm/yyyy"${(billing.date_format || "dd/mm/yyyy") === "dd/mm/yyyy" ? " selected" : ""}>DD/MM/YYYY (28/12/2026)</option>
+        <option value="dd.mm.yyyy"${billing.date_format === "dd.mm.yyyy" ? " selected" : ""}>DD.MM.YYYY (28.12.2026)</option>
+        <option value="mm/dd/yyyy"${billing.date_format === "mm/dd/yyyy" ? " selected" : ""}>MM/DD/YYYY (12/28/2026)</option>
+        <option value="yyyy-mm-dd"${billing.date_format === "yyyy-mm-dd" ? " selected" : ""}>YYYY-MM-DD (2026-12-28)</option>
+      </select>
+    </label>
+    ${field("Default staff hourly rate (€ / h)", "billing_default_staff_hourly_rate", "number", false, "0", false, String((billing.default_staff_hourly_rate_cents || 0) / 100))}
     <label class="field">
       <span>0% VAT category</span>
       <select name="billing_zero_tax_category" class="form-control" required>
@@ -114,6 +141,8 @@ function openSettingsModal() {
         profile: billing.profile || "en16931-ubl",
         default_currency: (data.billing_default_currency || "EUR").trim().toUpperCase(),
         language: (data.billing_language || "de").trim().toLowerCase(),
+        date_format: (data.billing_date_format || "dd/mm/yyyy").trim().toLowerCase(),
+        default_staff_hourly_rate_cents: Math.round((Number(data.billing_default_staff_hourly_rate || 0) || 0) * 100),
         iban: (data.billing_iban || "").trim(),
         bic: (data.billing_bic || "").trim().toUpperCase(),
         endpoint_id: (data.billing_endpoint_id || "").trim(),
