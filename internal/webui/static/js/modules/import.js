@@ -434,9 +434,7 @@ function renderImportModalContent() {
           <input type="checkbox" data-import-opt="createMissingTags"${importState.createMissingTags ? " checked" : ""}>
           Create missing tags automatically
         </label>
-        <label class="checkbox-inline">
-          <input type="checkbox" data-import-opt="skipDuplicatesBySku"${importState.skipDuplicatesBySku ? " checked" : ""}>
-          Skip existing SKUs (already in inventory)
+        <label class="checkbox-inline" style="display:none">
         </label>
       </div>
     `
@@ -612,10 +610,6 @@ async function executeImport() {
       }
 
       const skuKey = sku ? normalizeKey(sku) : "";
-      if (skuKey && importState.skipDuplicatesBySku && existingSkus.has(skuKey)) {
-        skippedMaterials++;
-        continue;
-      }
 
       const tagId = rawTag ? (tagMap.get(normalizeKey(rawTag)) || "") : "";
       const totalQuantity =
