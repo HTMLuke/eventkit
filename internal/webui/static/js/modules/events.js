@@ -86,10 +86,20 @@ async function openEventModal(preselectedCustomerID = "") {
       }
 
       try {
-        await api("/api/events", { method: "POST", body: JSON.stringify(payload) });
+        const created = await api("/api/events", { method: "POST", body: JSON.stringify(payload) });
         closeModal();
         toast("Event created");
-        await renderPage();
+        if (created?.id) {
+          if (Array.isArray(state.events)) {
+            const exists = state.events.some((e) => String(e.id) === String(created.id));
+            if (!exists) {
+              state.events = [created, ...state.events];
+            }
+          }
+          await openPackingList(created.id);
+        } else {
+          await renderPage();
+        }
       } catch (error) {
         toast(error.message, true);
       }
