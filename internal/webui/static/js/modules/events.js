@@ -14,7 +14,7 @@ function eventCard(event) {
   </article>`;
 }
 
-async function openEventModal(preselectedCustomerID = "") {
+async function openEventModal(preselectedCustomerID = "", draftState = null) {
   if (!state.settings) {
     try {
       state.settings = await api("/api/settings");
@@ -22,31 +22,39 @@ async function openEventModal(preselectedCustomerID = "") {
       // ignore if user is not admin or settings not yet created
     }
   }
+
   const today = new Date().toISOString().slice(0, 10);
   const customers = Array.isArray(state.customers) ? state.customers : [];
+  const preselectedStr = preselectedCustomerID ? String(preselectedCustomerID) : "";
+  const draftCustomerStr = draftState?.customer_id ? String(draftState.customer_id) : "";
+  const activeCustomerID = preselectedStr || draftCustomerStr;
+
   const customerOptions = [
     `<option value="">Select a customer...</option>`,
     ...customers.map((c) => {
       const label = c.contact_name ? `${c.name} (${c.contact_name})` : c.name;
-      const selected = preselectedCustomerID && String(c.id) === String(preselectedCustomerID) ? " selected" : "";
+      const selected = activeCustomerID && String(c.id) === String(activeCustomerID) ? " selected" : "";
       return `<option value="${escapeHTML(c.id)}" data-name="${escapeHTML(c.name || "")}"${selected}>${escapeHTML(label)}</option>`;
     }),
   ].join("");
+
+  const startDefault = draftState?.starts_on || today;
+  const endDefault = draftState?.ends_on || today;
 
   openModal(
     "Create an event",
     "Set the dates and details to begin planning.",
     `<div class="form-grid">
-      ${field("Event name", "name", "text", true, "e.g. Summer Sound Festival", true)}
+      ${field("Event name", "name", "text", true, "e.g. Summer Sound Festival", true, draftState?.name || "")}
       <div class="field">
         <label for="customer_id">Customer / organiser</label>
         <select id="customer_id" name="customer_id" class="form-control" required>
           ${customerOptions}
         </select>
       </div>
-      ${field("Location / venue", "location", "text", true, "Venue or address", true)}
-      ${field("Start date", "starts_on", "date", true, "", false, today)}
-      ${field("End date", "ends_on", "date", true, "", false, today)}
+      ${field("Location / venue", "location", "text", true, "Venue or address", true, draftState?.location || "")}
+      ${field("Start date", "starts_on", "date", true, "", false, startDefault)}
+      ${field("End date", "ends_on", "date", true, "", false, endDefault)}
     </div>
     <div id="event-schedule-section" style="margin-top:16px">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;gap:8px">
@@ -64,6 +72,12 @@ async function openEventModal(preselectedCustomerID = "") {
       const form = event.currentTarget;
       const data = Object.fromEntries(new FormData(form));
       const select = form.querySelector("#customer_id");
+
+      if (!data.customer_id) {
+        toast("Please select a customer", true);
+        return;
+      }
+
       const selectedOption = select?.selectedOptions?.[0];
       const customerName = selectedOption?.dataset?.name || "";
 
@@ -80,10 +94,8 @@ async function openEventModal(preselectedCustomerID = "") {
         ends_on: data.ends_on,
         customer_name: customerName,
         schedule,
+        customer_id: data.customer_id,
       };
-      if (data.customer_id) {
-        payload.customer_id = data.customer_id;
-      }
 
       try {
         const created = await api("/api/events", { method: "POST", body: JSON.stringify(payload) });
@@ -106,11 +118,170 @@ async function openEventModal(preselectedCustomerID = "") {
     }
   );
 
+ const form = document.querySelector(".modal-backdrop .modal #modal-form") || document.getElementById("modal-form");
+  const customerSelect = document.querySelector("#customer_id");
+  const customerField = customerSelect?.closest(".field");
   const startInput = document.querySelector('[name="starts_on"]');
   const endInput = document.querySelector('[name="ends_on"]');
   const rowsContainer = document.querySelector("#event-schedule-rows");
   const applyAllBtn = document.querySelector("#event-schedule-apply-all");
   const savedTimes = new Map();
+
+  let lastValidCustomerID = activeCustomerID;
+
+  if (Array.isArray(draftState?.schedule)) {
+    for (const entry of draftState.schedule) {
+      if (entry?.date) {
+        savedTimes.set(entry.date, {
+          start: entry.start_time || "09:00",
+          end: entry.end_time || "17:00",
+        });
+      }
+    }
+  }
+
+  const getDraft = () => ({
+    name: form?.querySelector('[name="name"]')?.value || "",
+    customer_id: customerSelect?.value || lastValidCustomerID,
+    location: form?.querySelector('[name="location"]')?.value || "",
+    starts_on: startInput?.value || today,
+    ends_on: endInput?.value || today,
+    schedule: [...(rowsContainer?.querySelectorAll(".event-schedule-row") || [])].map((row) => ({
+      date: row.dataset.date,
+      start_time: row.querySelector(".schedule-start")?.value || "09:00",
+      end_time: row.querySelector(".schedule-end")?.value || "17:00",
+    })),
+  });
+
+  const runCreateNewCustomer = async () => {
+    if (typeof eventCreateNewCustomer !== "function") {
+      toast("eventCreateNewCustomer is not defined", true);
+      return;
+    }
+    const draft = getDraft();
+    let reopened = false;
+
+    const created = await eventCreateNewCustomer({
+      draft,
+      onCancel: () => {
+        reopened = true;
+        openEventModal(lastValidCustomerID, draft);
+      },
+      onCreated: (customer, nextDraft) => {
+        reopened = true;
+        const normalized = customer?.customer ?? customer?.data ?? customer;
+        const newID = normalized?.id ? String(normalized.id) : "";
+        if (newID && Array.isArray(state.customers)) {
+          const exists = state.customers.some((c) => String(c.id) === newID);
+          if (!exists) state.customers = [{ ...normalized, id: newID }, ...state.customers];
+        }
+        openEventModal(newID || lastValidCustomerID, nextDraft || draft);
+      },
+    });
+
+    if (!reopened && created?.id) {
+      const newID = String(created.id);
+      if (Array.isArray(state.customers)) {
+        const exists = state.customers.some((c) => String(c.id) === newID);
+        if (!exists) state.customers = [{ ...created, id: newID }, ...state.customers];
+      }
+      openEventModal(newID, draft);
+    }
+  };
+
+  if (customerSelect && customerField) {
+    customerField.style.position = "relative";
+
+    customerSelect.tabIndex = -1;
+    customerSelect.style.cssText = "position:absolute;opacity:0;pointer-events:none;height:0;width:0;";
+
+    if (activeCustomerID && ![...customerSelect.options].some((o) => String(o.value) === activeCustomerID)) {
+      const fallbackCustomer = customers.find((c) => String(c.id) === activeCustomerID);
+      const opt = document.createElement("option");
+      opt.value = activeCustomerID;
+      opt.dataset.name = fallbackCustomer?.name || "";
+      opt.textContent = fallbackCustomer?.contact_name
+        ? `${fallbackCustomer.name} (${fallbackCustomer.contact_name})`
+        : (fallbackCustomer?.name || `Customer #${activeCustomerID}`);
+      customerSelect.appendChild(opt);
+    }
+
+    if (activeCustomerID) {
+      customerSelect.value = activeCustomerID;
+    }
+
+    const triggerBtn = document.createElement("button");
+    triggerBtn.type = "button";
+    triggerBtn.className = "form-control";
+    triggerBtn.style.cssText =
+      "display:flex;justify-content:space-between;align-items:center;text-align:left;cursor:pointer;width:100%;";
+
+    const menu = document.createElement("div");
+    menu.className = "customer-dropdown-menu";
+    menu.hidden = true;
+    menu.style.cssText =
+      "position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:50;background:#fff;border:1px solid var(--border,#cbd5e1);border-radius:8px;box-shadow:0 10px 25px rgba(15,23,42,.12);overflow:hidden;";
+
+    const list = document.createElement("div");
+    list.style.cssText = "max-height:220px;overflow-y:auto;";
+
+    const syncTriggerLabel = () => {
+      const selected = customerSelect.selectedOptions?.[0];
+      triggerBtn.innerHTML = `<span>${escapeHTML(selected?.textContent || "Select a customer...")}</span><span style="opacity:0.6">▾</span>`;
+    };
+
+    for (const opt of [...customerSelect.options]) {
+      const item = document.createElement("button");
+      item.type = "button";
+      item.textContent = opt.textContent;
+      item.style.cssText =
+        "display:block;width:100%;padding:8px 12px;text-align:left;background:transparent;border:0;cursor:pointer;font-size:13px;color:var(--ink,#1d2b3e);";
+      item.addEventListener("mouseenter", () => {
+        item.style.background = "#f1f5f9";
+      });
+      item.addEventListener("mouseleave", () => {
+        item.style.background = "transparent";
+      });
+      item.addEventListener("click", () => {
+        customerSelect.value = opt.value;
+        lastValidCustomerID = opt.value;
+        syncTriggerLabel();
+        menu.hidden = true;
+      });
+      list.appendChild(item);
+    }
+
+    const createLink = document.createElement("a");
+    createLink.href = "#create-customer";
+    createLink.textContent = "+ Create new customer";
+    createLink.style.cssText =
+      "display:block;padding:9px 12px;border-top:1px solid var(--border,#e2e8f0);background:#f8fafc;font-weight:600;font-size:13px;text-decoration:none;color:var(--ink,#1d2b3e);";
+    createLink.addEventListener("click", async (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      menu.hidden = true;
+      await runCreateNewCustomer();
+    });
+
+    triggerBtn.addEventListener("click", () => {
+      menu.hidden = !menu.hidden;
+    });
+
+    const onOutsideClick = (e) => {
+      if (!document.body.contains(customerField)) {
+        document.removeEventListener("click", onOutsideClick);
+        return;
+      }
+      if (!customerField.contains(e.target)) {
+        menu.hidden = true;
+      }
+    };
+    document.addEventListener("click", onOutsideClick);
+
+    syncTriggerLabel();
+    menu.append(list, createLink);
+    customerField.append(triggerBtn, menu);
+  }
 
   const renderScheduleRows = () => {
     if (!rowsContainer || !startInput || !endInput) return;
@@ -1100,4 +1271,92 @@ async function openInvoiceFromEvent(eventID, kind = "invoice") {
     console.error("[openInvoiceFromEvent] Failed", error);
     toast(error?.message || "Failed to open invoice", true);
   }
+}
+
+function eventCreateNewCustomer({ draft = null, onCancel = null, onCreated = null } = {}) {
+  return new Promise((resolve) => {
+    let settled = false;
+
+    const cleanup = () => {
+      document.removeEventListener("click", handleBackdropOrCancel, true);
+      document.removeEventListener("keydown", handleEscape, true);
+    };
+
+    const finishCreated = async (rawCustomer) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+
+      const customer = normalizeCreatedCustomer(rawCustomer);
+
+      if (typeof loadCommon === "function") {
+        await loadCommon();
+      }
+
+      if (customer && Array.isArray(state.customers)) {
+        const exists = state.customers.some((c) => String(c.id) === customer.id);
+        if (!exists) state.customers = [customer, ...state.customers];
+      }
+
+      const nextDraft = draft ? { ...draft, customer_id: customer?.id || "" } : null;
+
+      if (typeof onCreated === "function") {
+        await onCreated(customer, nextDraft);
+      } else if (typeof openEventModal === "function") {
+        await openEventModal(customer?.id || "", nextDraft);
+      }
+      resolve(customer || null);
+    };
+
+    const finishCancelled = async () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+
+      if (typeof onCancel === "function") {
+        await onCancel();
+      } else if (typeof openEventModal === "function") {
+        await openEventModal(draft?.customer_id || "", draft);
+      }
+      resolve(null);
+    };
+
+    const handleBackdropOrCancel = (e) => {
+      const target = e.target;
+      if (!target || typeof target.closest !== "function") return;
+      if (
+        target.matches('.modal-backdrop, .modal-close, [data-modal-close], [data-action="close-modal"]') ||
+        target.closest('.modal-close, [data-modal-close], [data-action="close-modal"]')
+      ) {
+        setTimeout(() => {
+          const stillOpen = document.querySelector(".modal-backdrop.open, .modal-backdrop:not([hidden])");
+          if (!stillOpen && !settled) void finishCancelled();
+        }, 0);
+      }
+    };
+
+    const handleEscape = (e) => {
+      if (e.key === "Escape") {
+        setTimeout(() => {
+          const stillOpen = document.querySelector(".modal-backdrop.open, .modal-backdrop:not([hidden])");
+          if (!stillOpen && !settled) void finishCancelled();
+        }, 0);
+      }
+    };
+
+    document.addEventListener("click", handleBackdropOrCancel, true);
+    document.addEventListener("keydown", handleEscape, true);
+
+    if (typeof closeModal === "function") {
+      closeModal();
+    }
+    openCustomerModal(null, { onCreated: finishCreated });
+  });
+}
+
+function normalizeCreatedCustomer(resp) {
+  const customer = resp?.customer ?? resp?.data ?? resp;
+  const id = customer?.id ?? resp?.id ?? null;
+  if (!id) return null;
+  return { ...customer, id: String(id) };
 }

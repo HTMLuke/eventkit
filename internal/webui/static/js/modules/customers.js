@@ -98,7 +98,8 @@ function renderCustomers() {
   </section>`;
 }
 
-function openCustomerModal(existing = null) {
+function openCustomerModal(existing = null, options = null) {
+  const onCreated = typeof options === "function" ? options : options?.onCreated;
   const selectedCountry = existing ? (existing.country || "Germany") : "Germany";
 
   openModal(
@@ -148,9 +149,16 @@ function openCustomerModal(existing = null) {
           });
           toast("Customer created");
           if (created && created.id && Array.isArray(state.customers)) {
-            state.customers.push(created);
+            const exists = state.customers.some((c) => String(c.id) === String(created.id));
+            if (!exists) state.customers.push(created);
           }
           closeModal();
+
+          if (typeof onCreated === "function") {
+            await onCreated(created);
+            return;
+          }
+
           await renderPage();
           if (created && created.id && typeof openEventModal === "function") {
             openModal(
