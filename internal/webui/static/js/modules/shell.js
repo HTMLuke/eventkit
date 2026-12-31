@@ -109,8 +109,20 @@ function initializeWorkspace(user, csrfToken) {
   $("#import-nav").hidden = user.role !== "admin";
   $("#org-settings-nav").hidden = user.role !== "admin";
   $("#profile-username").textContent = user.username;
+  $("#profile-avatar").textContent = getAvatarInitials(user);
   $("#profile-role").textContent = user.role === "admin" ? "Administrator" : "Normal user";
   $("#top-username").textContent = user.username;
+}
+
+function getAvatarInitials(user) {
+  const first = user?.first_name?.trim() || "";
+  const last = user?.last_name?.trim() || "";
+
+  if (first || last) {
+    return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+  }
+
+  return (user?.username?.trim() || "").slice(0, 2).toUpperCase();
 }
 
 async function signOut() {

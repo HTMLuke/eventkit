@@ -678,7 +678,7 @@ func (s *Store) ListAvailability(ctx context.Context, eventID string) ([]domain.
 			AND reserved.ends_on >= CURRENT_DATE
 			AND reserved.starts_on <= target.ends_on
 			AND reserved.ends_on >= target.starts_on
-			AND ` + eventsTimeOverlapSQL("reserved", "target") + `
+			AND `+eventsTimeOverlapSQL("reserved", "target")+`
 		GROUP BY m.id, t.id, t.name
 		ORDER BY m.name`, eventID)
 	if err != nil {
@@ -740,7 +740,7 @@ func (s *Store) ListPackingLines(ctx context.Context, eventID string) ([]domain.
 		             AND other_event.ends_on >= CURRENT_DATE
 		             AND other_event.starts_on <= target.ends_on
 		             AND other_event.ends_on >= target.starts_on
-		             AND ` + eventsTimeOverlapSQL("other_event", "target") + `
+		             AND `+eventsTimeOverlapSQL("other_event", "target")+`
 		       ), 0))::int AS available
 		FROM events target
 		JOIN event_material_requirements current ON current.event_id = target.id
@@ -843,7 +843,7 @@ func (s *Store) eventMaterialStock(ctx context.Context, tx pgx.Tx, eventID, mate
 		             AND reserved.ends_on >= CURRENT_DATE
 		             AND reserved.starts_on <= e.ends_on
 		             AND reserved.ends_on >= e.starts_on
-		             AND ` + eventsTimeOverlapSQL("reserved", "e") + `
+		             AND `+eventsTimeOverlapSQL("reserved", "e")+`
 		       ), 0))::int
 		FROM events e
 		JOIN materials m ON m.id = $2::uuid
@@ -2141,14 +2141,14 @@ func (s *Store) GetSession(ctx context.Context, tokenHash string) (domain.User, 
 	var user domain.User
 	var csrfHash string
 	err := s.db.QueryRow(ctx, `
-		SELECT u.id::text, u.username, u.role, u.password_change_required, u.totp_enabled, u.passkey_enabled,
+		SELECT u.id::text, u.username, u.first_name, u.last_name, u.role, u.password_change_required, u.totp_enabled, u.passkey_enabled,
 		       s.mfa_verified,
 		       COALESCE(s.mfa_verified_at >= now() - ($1 * interval '1 second'), false),
 		       u.created_at, s.csrf_hash
 		FROM auth_sessions s JOIN users u ON u.id = s.user_id
 		WHERE s.token_hash = $2 AND s.expires_at > now()`,
 		domain.MFAReauthenticationWindow.Seconds(), tokenHash,
-	).Scan(&user.ID, &user.Username, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled,
+	).Scan(&user.ID, &user.Username, &user.FirstName, &user.LastName, &user.Role, &user.MustChangePassword, &user.TOTPEnabled, &user.PasskeyEnabled,
 		&user.MFAVerified, &user.MFAVerifiedRecently, &user.CreatedAt, &csrfHash)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return domain.User{}, "", domain.ErrUnauthorized
