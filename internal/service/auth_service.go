@@ -31,7 +31,7 @@ import (
 	"golang.org/x/crypto/argon2"
 )
 
-const sessionLifetime = 12 * time.Hour
+const sessionLifetime = 8 * time.Hour
 const (
 	passwordMemory      = 64 * 1024
 	passwordIterations  = 3
