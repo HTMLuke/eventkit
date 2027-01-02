@@ -52,6 +52,11 @@ event_material_requirements AS (
 	SELECT event_id, material_id, SUM(quantity)::bigint AS quantity
 	FROM raw_event_material_requirements
 	GROUP BY event_id, material_id
+),
+material_unit_counts AS (
+	SELECT material_id, COUNT(*)::int AS total_quantity
+	FROM material_units
+	GROUP BY material_id
 )
 `
 
@@ -141,17 +146,18 @@ func (s *Store) applyMigration(ctx context.Context, entry fs.DirEntry) error {
 func (s *Store) ListMaterials(ctx context.Context) ([]domain.Material, error) {
 	rows, err := s.db.Query(ctx, eventMaterialRequirementsCTE+`
 		SELECT m.id::text, m.sku, m.name, m.category, COALESCE(t.id::text, ''), COALESCE(t.name, ''),
-		       m.total_quantity,
-		       GREATEST(0, m.total_quantity - COALESCE(SUM(req.quantity) FILTER (
+		       COALESCE(mc.total_quantity, 0),
+		       GREATEST(0, COALESCE(mc.total_quantity, 0) - COALESCE(SUM(req.quantity) FILTER (
 		           WHERE e.starts_on <= CURRENT_DATE AND e.ends_on >= CURRENT_DATE
 		             AND e.status = 'confirmed'
 		       ), 0))::int AS available_now,
 		       m.daily_rate_cents, m.weight_grams, (m.picture_data IS NOT NULL) AS has_picture, m.created_at
 		FROM materials m
 		LEFT JOIN tags t ON t.id = m.tag_id
+		LEFT JOIN material_unit_counts mc ON mc.material_id = m.id
 		LEFT JOIN event_material_requirements req ON req.material_id = m.id
 		LEFT JOIN events e ON e.id = req.event_id
-		GROUP BY m.id, t.id, t.name
+		GROUP BY m.id, t.id, t.name, mc.total_quantity
 		ORDER BY m.name`)
 	if err != nil {
 		return nil, err
@@ -199,14 +205,26 @@ func (s *Store) ListMaterials(ctx context.Context) ([]domain.Material, error) {
 }
 
 func (s *Store) CreateMaterial(ctx context.Context, item domain.Material) (domain.Material, error) {
-	err := s.db.QueryRow(ctx, `
-		INSERT INTO materials (sku, name, category, tag_id, total_quantity, daily_rate_cents, weight_grams)
-		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7)
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.Material{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	err = tx.QueryRow(ctx, `
+		INSERT INTO materials (sku, name, category, tag_id, daily_rate_cents, weight_grams)
+		VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6)
 		RETURNING id::text, created_at`,
-		item.SKU, item.Name, item.Category, item.TagID, item.TotalQuantity, item.DailyRateCents, item.WeightGrams,
+		item.SKU, item.Name, item.Category, item.TagID, item.DailyRateCents, item.WeightGrams,
 	).Scan(&item.ID, &item.CreatedAt)
 	if err != nil {
 		return domain.Material{}, fmt.Errorf("create material: %w", err)
+	}
+	if err := setMaterialUnitCount(ctx, tx, item.ID, item.TotalQuantity); err != nil {
+		return domain.Material{}, fmt.Errorf("create material units: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Material{}, err
 	}
 	item.AvailableNow = item.TotalQuantity
 	if item.TagID != "" {
@@ -218,12 +236,18 @@ func (s *Store) CreateMaterial(ctx context.Context, item domain.Material) (domai
 }
 
 func (s *Store) UpdateMaterial(ctx context.Context, id string, item domain.Material) (domain.Material, error) {
-	err := s.db.QueryRow(ctx, `
+	tx, err := s.db.Begin(ctx)
+	if err != nil {
+		return domain.Material{}, err
+	}
+	defer tx.Rollback(ctx)
+
+	err = tx.QueryRow(ctx, `
 		UPDATE materials
-		SET sku = $2, name = $3, category = $4, tag_id = NULLIF($5, '')::uuid, total_quantity = $6, daily_rate_cents = $7, weight_grams = $8
+		SET sku = $2, name = $3, category = $4, tag_id = NULLIF($5, '')::uuid, daily_rate_cents = $6, weight_grams = $7
 		WHERE id = $1
 		RETURNING id::text, created_at, (picture_data IS NOT NULL)`,
-		id, item.SKU, item.Name, item.Category, item.TagID, item.TotalQuantity, item.DailyRateCents, item.WeightGrams,
+		id, item.SKU, item.Name, item.Category, item.TagID, item.DailyRateCents, item.WeightGrams,
 	).Scan(&item.ID, &item.CreatedAt, &item.HasPicture)
 	if err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
@@ -231,12 +255,48 @@ func (s *Store) UpdateMaterial(ctx context.Context, id string, item domain.Mater
 		}
 		return domain.Material{}, fmt.Errorf("update material: %w", err)
 	}
+	if err := setMaterialUnitCount(ctx, tx, id, item.TotalQuantity); err != nil {
+		return domain.Material{}, fmt.Errorf("update material units: %w", err)
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return domain.Material{}, err
+	}
+	item.AvailableNow = item.TotalQuantity
 	if item.TagID != "" {
 		if err := s.db.QueryRow(ctx, `SELECT name FROM tags WHERE id = $1`, item.TagID).Scan(&item.Tag); err != nil {
 			return domain.Material{}, fmt.Errorf("load material tag: %w", err)
 		}
 	}
 	return item, nil
+}
+
+func setMaterialUnitCount(ctx context.Context, tx pgx.Tx, materialID string, quantity int) error {
+	var current int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*)::int FROM material_units WHERE material_id = $1::uuid`, materialID).Scan(&current); err != nil {
+		return err
+	}
+	if quantity > current {
+		_, err := tx.Exec(ctx, `
+			INSERT INTO material_units (material_id)
+			SELECT $1::uuid FROM generate_series(1, $2)`,
+			materialID, quantity-current,
+		)
+		return err
+	}
+	if quantity < current {
+		_, err := tx.Exec(ctx, `
+			DELETE FROM material_units
+			WHERE id IN (
+				SELECT id FROM material_units
+				WHERE material_id = $1::uuid
+				ORDER BY created_at DESC, id DESC
+				LIMIT $2
+			)`,
+			materialID, current-quantity,
+		)
+		return err
+	}
+	return nil
 }
 
 func (s *Store) DeleteMaterial(ctx context.Context, id string) error {
@@ -426,12 +486,16 @@ func (s *Store) AddCaseMaterial(ctx context.Context, caseID, materialID string, 
 		}
 	}
 
-	var totalQuantity int
-	if err := tx.QueryRow(ctx, `SELECT total_quantity FROM materials WHERE id = $1::uuid FOR UPDATE`, materialID).Scan(&totalQuantity); err != nil {
+	var lockedMaterialID string
+	if err := tx.QueryRow(ctx, `SELECT id::text FROM materials WHERE id = $1::uuid FOR UPDATE`, materialID).Scan(&lockedMaterialID); err != nil {
 		if errors.Is(err, pgx.ErrNoRows) {
 			return domain.CaseMaterial{}, domain.ErrNotFound
 		}
 		return domain.CaseMaterial{}, fmt.Errorf("load material stock: %w", err)
+	}
+	var totalQuantity int
+	if err := tx.QueryRow(ctx, `SELECT COUNT(*)::int FROM material_units WHERE material_id = $1::uuid`, materialID).Scan(&totalQuantity); err != nil {
+		return domain.CaseMaterial{}, fmt.Errorf("count material stock: %w", err)
 	}
 
 	var totalInCases int
@@ -666,11 +730,12 @@ func eventsTimeOverlapSQL(a, b string) string {
 func (s *Store) ListAvailability(ctx context.Context, eventID string) ([]domain.Material, error) {
 	rows, err := s.db.Query(ctx, eventMaterialRequirementsCTE+`
 		SELECT m.id::text, m.sku, m.name, m.category, COALESCE(t.id::text, ''), COALESCE(t.name, ''),
-		       m.total_quantity,
-		       GREATEST(0, m.total_quantity - COALESCE(SUM(req.quantity) FILTER (WHERE reserved.id IS NOT NULL), 0))::int AS available,
+		       COALESCE(mc.total_quantity, 0),
+		       GREATEST(0, COALESCE(mc.total_quantity, 0) - COALESCE(SUM(req.quantity) FILTER (WHERE reserved.id IS NOT NULL), 0))::int AS available,
 		       m.daily_rate_cents, m.weight_grams, (m.picture_data IS NOT NULL) AS has_picture, m.created_at
 		FROM materials m
 		LEFT JOIN tags t ON t.id = m.tag_id
+		LEFT JOIN material_unit_counts mc ON mc.material_id = m.id
 		JOIN events target ON target.id = $1 AND target.status = 'confirmed'
 		LEFT JOIN event_material_requirements req ON req.material_id = m.id
 		LEFT JOIN events reserved ON reserved.id = req.event_id
@@ -679,7 +744,7 @@ func (s *Store) ListAvailability(ctx context.Context, eventID string) ([]domain.
 			AND reserved.starts_on <= target.ends_on
 			AND reserved.ends_on >= target.starts_on
 			AND `+eventsTimeOverlapSQL("reserved", "target")+`
-		GROUP BY m.id, t.id, t.name
+		GROUP BY m.id, t.id, t.name, mc.total_quantity
 		ORDER BY m.name`, eventID)
 	if err != nil {
 		return nil, err
@@ -731,7 +796,7 @@ func (s *Store) ListPackingLines(ctx context.Context, eventID string) ([]domain.
 		SELECT COALESCE(pl.id::text, ''), m.id::text, m.name, m.sku, COALESCE(t.name, ''),
 		       current.quantity::int,
 		       COALESCE(pl.quantity, 0)::int AS direct_quantity,
-		       GREATEST(0, m.total_quantity - COALESCE((
+		       GREATEST(0, COALESCE(mc.total_quantity, 0) - COALESCE((
 		           SELECT SUM(other.quantity)
 		           FROM event_material_requirements other
 		           JOIN events other_event ON other_event.id = other.event_id
@@ -745,6 +810,7 @@ func (s *Store) ListPackingLines(ctx context.Context, eventID string) ([]domain.
 		FROM events target
 		JOIN event_material_requirements current ON current.event_id = target.id
 		JOIN materials m ON m.id = current.material_id
+		LEFT JOIN material_unit_counts mc ON mc.material_id = m.id
 		LEFT JOIN tags t ON t.id = m.tag_id
 		LEFT JOIN packing_list_lines pl ON pl.event_id = target.id AND pl.material_id = m.id
 		WHERE target.id = $1 AND target.status = 'confirmed'
@@ -833,8 +899,8 @@ type eventMaterialStock struct {
 func (s *Store) eventMaterialStock(ctx context.Context, tx pgx.Tx, eventID, materialID string) (eventMaterialStock, error) {
 	var stock eventMaterialStock
 	err := tx.QueryRow(ctx, eventMaterialRequirementsCTE+`
-		SELECT e.name, m.name, m.sku, COALESCE(t.name, ''), m.total_quantity,
-		       GREATEST(0, m.total_quantity - COALESCE((
+		SELECT e.name, m.name, m.sku, COALESCE(t.name, ''), COALESCE(mc.total_quantity, 0),
+		       GREATEST(0, COALESCE(mc.total_quantity, 0) - COALESCE((
 		           SELECT SUM(req.quantity)
 		           FROM event_material_requirements req
 		           JOIN events reserved ON reserved.id = req.event_id
@@ -847,6 +913,7 @@ func (s *Store) eventMaterialStock(ctx context.Context, tx pgx.Tx, eventID, mate
 		       ), 0))::int
 		FROM events e
 		JOIN materials m ON m.id = $2::uuid
+		LEFT JOIN material_unit_counts mc ON mc.material_id = m.id
 		LEFT JOIN tags t ON t.id = m.tag_id
 		WHERE e.id = $1::uuid AND e.status = 'confirmed'`, eventID, materialID,
 	).Scan(&stock.eventName, &stock.materialName, &stock.sku, &stock.tag, &stock.total, &stock.available)
@@ -1480,7 +1547,7 @@ func (s *Store) Dashboard(ctx context.Context) (domain.Dashboard, error) {
 	var dashboard domain.Dashboard
 	err := s.db.QueryRow(ctx, `
 		SELECT COUNT(*),
-		       COALESCE(SUM(GREATEST(0, m.total_quantity - COALESCE((
+		       COALESCE(SUM(GREATEST(0, (SELECT COUNT(*) FROM material_units WHERE material_id = m.id) - COALESCE((
 		           SELECT SUM(pl.quantity) FROM packing_list_lines pl
 		           JOIN events e ON e.id = pl.event_id
 		           WHERE pl.material_id = m.id AND e.status = 'confirmed'
@@ -3048,10 +3115,10 @@ func (s *Store) CreateMaterialsBulk(ctx context.Context, items []domain.Material
 	created := make([]domain.Material, 0, len(items))
 	for _, item := range items {
 		err := tx.QueryRow(ctx, `
-			INSERT INTO materials (sku, name, category, tag_id, total_quantity, daily_rate_cents, weight_grams)
-			VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6, $7)
+			INSERT INTO materials (sku, name, category, tag_id, daily_rate_cents, weight_grams)
+			VALUES ($1, $2, $3, NULLIF($4, '')::uuid, $5, $6)
 			RETURNING id::text, created_at`,
-			item.SKU, item.Name, item.Category, item.TagID, item.TotalQuantity, item.DailyRateCents, item.WeightGrams,
+			item.SKU, item.Name, item.Category, item.TagID, item.DailyRateCents, item.WeightGrams,
 		).Scan(&item.ID, &item.CreatedAt)
 		if err != nil {
 			var pgErr *pgconn.PgError
@@ -3059,6 +3126,9 @@ func (s *Store) CreateMaterialsBulk(ctx context.Context, items []domain.Material
 				return nil, domain.ErrAlreadyExists
 			}
 			return nil, fmt.Errorf("create material %q: %w", item.SKU, err)
+		}
+		if err := setMaterialUnitCount(ctx, tx, item.ID, item.TotalQuantity); err != nil {
+			return nil, fmt.Errorf("create units for material %q: %w", item.SKU, err)
 		}
 		item.AvailableNow = item.TotalQuantity
 		created = append(created, item)

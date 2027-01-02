@@ -82,7 +82,7 @@ function toast(message, error = false) {
 
 async function loadCommon() {
   const [materials, events, documents, tags, cases, sets, customers] = await Promise.all([
-    api("/api/materials"),
+    api("/api/materials/grouped"),
     api("/api/events"),
     api("/api/documents"),
     api("/api/tags"),
