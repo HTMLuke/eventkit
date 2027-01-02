@@ -20,6 +20,7 @@ func NewMaterialController(app service.MaterialService, logger *slog.Logger) *Ma
 
 func (c *MaterialController) RegisterRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/materials", c.list)
+	mux.HandleFunc("GET /api/materials/grouped", c.list)
 	mux.HandleFunc("POST /api/materials", c.create)
 	mux.HandleFunc("POST /api/materials/bulk", c.createBulk)
 	mux.HandleFunc("PUT /api/materials/{id}", c.update)

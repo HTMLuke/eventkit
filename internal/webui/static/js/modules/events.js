@@ -349,10 +349,12 @@ async function openEventModal(preselectedCustomerID = "", draftState = null) {
 function deleteEvent(eventID) {
   const event = state.events.find((item) => item.id === eventID);
   const name = event?.name || "this event";
-  return removeRecord(
+  confirmDeleteModal(
+    "Delete event",
+    `Delete "${name}"?`,
     `/api/events/${eventID}`,
-    `Delete "${name}"? Its packing list will be removed; linked documents will be kept but unlinked.`,
-    "Event removed"
+    "Event removed",
+    "Its packing list will be removed; linked documents will be kept but unlinked."
   );
 }
 
